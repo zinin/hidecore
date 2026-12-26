@@ -13,7 +13,8 @@
  * A boot loader can start the driver as well. With the option "now" the driver succeeds only if the threads are hidden.
  *
  * Several copies may be started one after another: a trial, the installed driver, the one from the boot loader. The first copy
- * that can do its work stays in memory, the others leave.
+ * that has found settings for this processor stays in memory, and the others leave, even if the table did not suit it: a trial
+ * that hides nothing keeps the installed driver out for that one start.
  *
  * The outcome can be read in the OS: the UEFI variable HideCoreStatus, or HideCoreTrial if this was a trial. They live until
  * the next reset.
@@ -329,7 +330,7 @@ static BOOLEAN options_end_with(const EFI_LOADED_IMAGE_PROTOCOL *self, const voi
 	       same((const UINT8 *)self->LoadOptions + self->LoadOptionsSize - size, options, size);
 }
 
-/* Some firmware drops LoadOptions or pads them, so also recognise a trial from its file path. */
+/* Firmware might drop LoadOptions or pad them, leaving the name of the file as the only sign of a trial. */
 static BOOLEAN is_trial_path(EFI_DEVICE_PATH *path)
 {
 	const UINTN name_len = sizeof(trial_file) - sizeof(CHAR16);

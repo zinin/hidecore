@@ -104,7 +104,8 @@ keeps the entry in its own memory, together with the full path to the disk.
 If you switch SMT or single cores on or off in the BIOS, the APIC ids may move to other cores. The driver notices that the number of
 threads is different and does nothing. Find the ids again with `hidecore.sh list` and install with them.
 
-A new version or other ids can be tried with `--once` too: the installed driver and its settings stay in place. To remove the driver:
+A new version or other ids can be tried with `--once` too: the installed driver and its settings stay in place. In that one start
+the trial works instead of the installed driver: if it hides nothing, all cores are visible. To remove the driver:
 `sudo ./hidecore.sh remove`.
 
 ### GRUB as the second line of defence

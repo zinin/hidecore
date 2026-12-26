@@ -35,8 +35,10 @@ All four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecor
 - **All three steps are needed** (`load`, `ready`, `image`). AMI Aptio V publishes the table on ReadyToBoot and loads the OS loader
   sometimes after that event, sometimes before it. ReadyToBoot handlers run in no particular order, so ours sends a second event to
   the end of the queue.
-- **Several copies of the driver in one start are normal:** a trial, the installed one, the one from GRUB. The first copy that can work
-  marks itself with a protocol and stays. Later ones do nothing, and GRUB's copy only passes on whether the threads are hidden.
+- **Several copies of the driver in one start are normal:** a trial, the installed one, the one from GRUB. The first copy that has
+  found settings for this processor marks itself with a protocol and stays even if the table does not suit it, so a trial that hides
+  nothing keeps the installed driver out for that one start. Later ones do nothing, and GRUB's copy only passes on whether the
+  threads are hidden.
 - **A trial has everything of its own:** `trial.efi`, `trial.cfg`, the variable `HideCoreTrial`. It never replaces the installed driver,
   because GRUB may start that one, and it must not go on if it could not switch its entry off.
 - **While threads are hidden, the table does not show how many there are.** The driver counts them before it hides any and writes the
