@@ -42,18 +42,19 @@ EIGHT = set(range(8))
 
 
 def boot(step="check", *, cpus=None, status=None, trial="", before=None, active=None, order=None, files=None, output=None,
-         grub=None, idle="", **machine):
+         grub=None, idle="", manual=False, **machine):
     """One start of the machine: the step to do inside and what must be visible there.
 
     cpus is the set of APIC ids that Linux sees; status and trial are what the driver reports, "" if it was not started, or not
     as a trial; before and order are DriverOrder before and after the step, active is the list of enabled Driver#### entries
     before it; files is what lies in EFI/hidecore after the step; output is a part of the step's output. grub switches
-    grub/05_hidecore on in the boot menu, its value is the expected $hidecore, idle is the expected $safe_idle.
+    grub/05_hidecore on in the boot menu, its value is the expected $hidecore, idle is the expected $safe_idle. manual runs
+    the three GRUB commands from README.md instead and expects GRUB to continue afterwards.
     """
-    return {"step": step, "cpus": cpus, "says": {"status": status, "trial": trial}, "output": output, "grub": grub,
-            "machine": machine,
+    return {"step": step, "cpus": cpus, "says": {"status": status, "trial": trial}, "output": output,
+            "menu": "manual" if manual else ("grub" if grub else "plain"), "machine": machine,
             "same": {"boot_order": "same", "order_before": before, "active": active, "order_after": order,
-                     "files": files, "grub": grub, "idle": idle if grub else None}}
+                     "files": files, "grub": "manual" if manual else grub, "idle": idle if grub else None}}
 
 
 def case(*boots, after=None):
@@ -258,6 +259,10 @@ CASES = {
         boot("forget", cpus=HIDDEN, order=""),
         boot(cpus=ALL, status="", grub="other", product="Other PC"),
         after="install"),
+    "GRUB: manual trial commands from README": case(
+        boot("forget", cpus=HIDDEN, order=""),
+        boot(cpus=HIDDEN, status=r"now=hidden image=already patched=1 .*", before="", manual=True),
+        after="install"),
 }
 
 
@@ -304,6 +309,15 @@ def build_initrd(kernel):
         subprocess.run(["cpio", "--quiet", "-H", "newc", "-o"], input=names, stdout=f, cwd=root, check=True)
 
 
+def readme_grub_commands(path):
+    with open(path) as f:
+        text = f.read()
+    m = re.search(r"[ \t]*```\n([ \t]*search [^\n]*\n[ \t]*chainloader [^\n]*\n[ \t]*boot\n)[ \t]*```", text)
+    if not m:
+        sys.exit(f"manual GRUB commands not found in {path}")
+    return [line.strip() for line in m.group(1).splitlines()]
+
+
 def build_disk(kernel):
     vmlinuz = f"/boot/vmlinuz-{kernel}"
     with open(OUT + "/vmlinuz", "wb") as f:  # on Ubuntu only root may read the kernel
@@ -315,12 +329,21 @@ def build_disk(kernel):
         if b"smbios" in out:
             sys.exit("05_hidecore checks smbios even when the product name is unknown")
         f.write(out)
+    manual = readme_grub_commands(ROOT + "/README.md")
+    if manual != readme_grub_commands(ROOT + "/README.ru.md"):
+        sys.exit("manual GRUB commands in README.md and README.ru.md differ")
+    manual_block = "\n".join("    " + line for line in manual)
     with open(OUT + "/grub.cfg", "w") as f:
         f.write("insmod part_gpt\ninsmod fat\nsearch --no-floppy --file --set=esp /vmlinuz\n"
                 "smbios --type 1 --get-string 6 --set hc_version\n"
                 "set root=mine\n"
-                'if [ "$hc_version" = grub ]; then source ($esp)/hidecore.cfg; fi\n'
-                'if [ "$root" != mine ]; then set hidecore="changed root"; fi\n'
+                'if [ "$hc_version" = grub ]; then\n'
+                "    source ($esp)/hidecore.cfg\n"
+                '    if [ "$root" != mine ]; then set hidecore="changed root"; fi\n'
+                'elif [ "$hc_version" = manual ]; then\n'
+                f"{manual_block}\n"
+                "    set hidecore=manual\n"
+                "fi\n"
                 "set root=$esp\n"
                 "linux /vmlinuz console=ttyS0 quiet panic=5 acpi_force_table_verification hc.grub=$hidecore "
                 "hc.idle=$safe_idle\ninitrd /initrd.img\nboot\n")
@@ -345,7 +368,7 @@ def power_on(work, n, b):
     """Start the machine, wait for the end of the step and return its output."""
     m = b["machine"]
     log = f"{work}/serial-{n}.log"
-    smbios = {"manufacturer": "hidecore", "product": m.get("product", PRODUCT), "version": "grub" if b["grub"] else "plain",
+    smbios = {"manufacturer": "hidecore", "product": m.get("product", PRODUCT), "version": b["menu"],
               "serial": b["step"].replace(",", ",,")}
     qemu = subprocess.Popen(
         ["qemu-system-x86_64", "-machine", m.get("machine", "q35"), "-accel", ACCEL, "-m", "512",

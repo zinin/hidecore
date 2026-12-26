@@ -128,11 +128,29 @@ GRUB_CMDLINE_LINUX='${safe_idle}'
 The menu remembers the name of the PC, so that the driver is not started on another one. A BIOS update may change that name, so run
 `sudo update-grub` after it, too.
 
+**If your firmware does not start drivers**, a trial with `--once` never happens: after the restart `hidecore.sh status` says that
+the trial has not worked and shows no line from it. Do not copy `05_hidecore` yet, because GRUB would start the driver every time
+and before the menu. Start it once by hand first:
+
+1. `sudo ./hidecore.sh install 2,3` puts the driver and its settings on the disk.
+2. Restart, press `c` in the GRUB menu and type:
+   ```
+   search --file --set=root /EFI/hidecore/hidecore.efi
+   chainloader /EFI/hidecore/hidecore.efi now
+   boot
+   ```
+   If the prompt comes back without an error, the core is hidden: press Esc and start the system. If the PC hangs, switch it off
+   and on: nobody starts the driver again.
+3. If `sudo ./hidecore.sh status` shows `now=hidden`, copy `05_hidecore` as described above.
+
 ## If the PC does not start any more
 
 The firmware skips the driver if its file is missing. So take out the disk, connect it to another PC and delete the folder
 `EFI/hidecore` from the EFI system partition. Or start Linux from a USB stick with that disk disconnected, and delete the entry:
 `sudo efibootmgr --driver` shows its number, `sudo efibootmgr --driver --bootnum 0000 --delete-bootnum` deletes it.
+
+If GRUB starts the driver and the PC hangs before the menu, start Linux from a USB stick and delete the folder `EFI/hidecore` from
+the EFI system partition of the disk: GRUB goes on without the driver then.
 
 ## How it works
 
