@@ -88,6 +88,7 @@ Fast Startup in Windows: it resumes a saved session, and that session remembers 
    sudo reboot
    sudo ./hidecore.sh status                  # "This start was the trial." "Threads with APIC ids 2,3 are hidden."
    ```
+   If the PC hung or restarted by itself before the boot menu, the driver does not suit it: `sudo ./hidecore.sh remove`.
 3. Install it for good:
    ```bash
    sudo ./hidecore.sh install                 # the same ids as last time
@@ -130,9 +131,9 @@ GRUB_CMDLINE_LINUX='${safe_idle}'
 The menu remembers the name of the PC, so that the driver is not started on another one. A BIOS update may change that name, so run
 `sudo update-grub` after it, too.
 
-**If your firmware does not start drivers**, a trial with `--once` never happens: after the restart `hidecore.sh status` says that
-the trial has not worked and shows no line from it. Do not copy `05_hidecore` yet, because GRUB would start the driver every time
-and before the menu. Start it once by hand first:
+**If your firmware does not start drivers**, a trial with `--once` never happens: even after the restart `hidecore.sh status` says
+"The firmware has not started the trial yet." Do not copy `05_hidecore` yet, because GRUB would start the driver every time and
+before the menu. Start it once by hand first:
 
 1. `sudo ./hidecore.sh install 2,3` puts the driver and its settings on the disk.
 2. Restart, press `c` in the GRUB menu and type:
@@ -170,8 +171,8 @@ flowchart LR
 ```
 
 The driver would rather do nothing than guess. It changes the table only if the settings file is clear, the processor and the number
-of threads are the ones named there, the table and its checksum are correct, and the PC does not start on one of the threads to hide.
-Otherwise the PC starts as usual, with all cores.
+of threads are the ones named there, the PC has a single table of processors with a correct checksum, all the threads to hide are in
+it, and the PC does not start on one of them. Otherwise the PC starts as usual, with all cores.
 
 The table is not always there when the driver starts, and firmware may write it anew. So the driver checks it three times: when it
 starts, when the firmware is ready to boot, and when the firmware loads the next file. `hidecore.sh status` shows what happened.

@@ -502,6 +502,34 @@ run_checks() {
 	}
 	expect_eq "entries (File): hidecore" "$(entries hidecore | xargs)" "0000 0002"
 	expect_eq "entries (File): trial" "$(entries trial | xargs)" "0001"
+
+	# What show_status() says about the trial. A trial that crashed the PC must not look like one that never started.
+	printf 'cpu=Test CPU\nthreads=4\napic=2,3\n' >"$cfg_dir/trial.cfg"
+	write_madt 0:1 1:1 2:1 3:1
+	write_cpuinfo 0:0:0:0 1:0:0:1 2:0:1:2 3:0:1:3
+	for star in '*' ' '; do
+		# shellcheck disable=SC2329 # overrides efibootmgr for show_status()
+		efibootmgr() {
+			printf 'DriverOrder: 0000,0001\n'
+			printf 'Driver0000* hidecore: hide broken CPU cores\tHD(1)/\\EFI\\hidecore\\hidecore.efi\n'
+			printf 'Driver0001%s hidecore: hide broken CPU cores\tHD(1)/\\EFI\\hidecore\\trial.efihidecore-once\n' "$star"
+		}
+		rm -f "$TRIAL"
+		out=$(show_status)
+		if [ "$star" = '*' ]; then
+			expect_has "status: path with a backslash before t" "$out" '\EFI\hidecore\trial.efi'
+			expect_has "status: trial never started" "$out" "The firmware has not started the trial yet."
+			expect_not "status: trial never started, not a failure" "$out" "The trial has not worked"
+		else
+			expect_has "status: trial switched itself off, no report" "$out" "The trial has not worked during this start."
+			expect_not "status: trial switched itself off, was started" "$out" "has not started the trial"
+		fi
+		write_var "$TRIAL" "hidecore 2.0: stopped=trial-failed"
+		expect_has "status: trial failed" "$(show_status)" "The trial has not worked during this start."
+		write_var "$TRIAL" "hidecore 2.0: load=hidden ready=already image=already patched=1 threads=4 apic=2,3 madt=0x1000"
+		expect_has "status: trial worked" "$(show_status)" "This start was the trial."
+	done
+	rm -f "$TRIAL" "$cfg_dir/trial.cfg"
 	# shellcheck disable=SC2329 # restores empty stub for functions loaded from hidecore.sh
 	efibootmgr() { :; }
 

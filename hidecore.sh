@@ -23,8 +23,9 @@ STATUS=$VARS/HideCoreStatus-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
 TRIAL=$VARS/HideCoreTrial-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
 SECURE_BOOT=$VARS/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
 
+# Paths of UEFI contain backslashes, and echo would interpret them in some shells.
 die() {
-	echo "hidecore: $*" >&2
+	printf '%s\n' "hidecore: $*" >&2
 	exit 1
 }
 
@@ -213,12 +214,12 @@ check_ids() {
 	done
 }
 
-# Numbers of the Driver#### entries that start \EFI\hidecore\$1.efi. Entries on other partitions count too, on purpose: the
-# broken core belongs to the PC and not to a disk, so there must be only one driver, and an entry that points to a partition or
-# a slot that no longer exists cannot be recognised by anything but this path. What stands before and after the path depends on
-# the version of libefivar (for example / or File(...)).
+# Numbers of the Driver#### entries that start \EFI\hidecore\$1.efi, with $2 = '\*' only of the active ones. Entries on other
+# partitions count too, on purpose: the broken core belongs to the PC and not to a disk, so there must be only one driver, and an
+# entry that points to a partition or a slot that no longer exists cannot be recognised by anything but this path. What stands
+# before and after the path depends on the version of libefivar (for example / or File(...)).
 entries() {
-	efibootmgr --driver --verbose | grep -i "\\\\EFI\\\\hidecore\\\\$1\\.efi" | sed -n 's/^Driver\([0-9A-Fa-f]\{4\}\).*/\1/p'
+	efibootmgr --driver --verbose | grep -i "\\\\EFI\\\\hidecore\\\\$1\\.efi" | sed -n "s/^Driver\([0-9A-Fa-f]\{4\}\)${2:-}.*/\1/p"
 }
 
 delete_entries() {
@@ -324,7 +325,7 @@ remove_driver() {
 # A title and the lines that follow it, or "none".
 show() {
 	echo "$1"
-	if [ -n "$2" ]; then echo "$2" | sed 's/^/  /'; else echo "  none"; fi
+	if [ -n "$2" ]; then printf '%s\n' "$2" | sed 's/^/  /'; else echo "  none"; fi
 }
 
 show_status() {
@@ -337,7 +338,14 @@ show_status() {
 	fi
 	if [ -f "$esp/$DIR/trial.cfg" ] || [ -f "$TRIAL" ]; then
 		show "What the trial did during this start:" "$(tail -c +5 "$TRIAL" 2>/dev/null)"
-		if trial_ran; then echo "This start was the trial."; else echo "The trial has not worked during this start."; fi
+		if trial_ran; then
+			echo "This start was the trial."
+		elif [ ! -f "$TRIAL" ] && [ -n "$(entries trial '\*')" ]; then
+			# The driver switches the entry of a trial off before it does anything else.
+			echo "The firmware has not started the trial yet."
+		else
+			echo "The trial has not worked during this start."
+		fi
 	fi
 	echo "Linux runs on $(grep -c '^processor' "$CPUINFO") threads."
 	ids=$(setting apic | sed 's/[[:blank:]]*,[[:blank:]]*/,/g')

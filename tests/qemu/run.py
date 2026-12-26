@@ -106,7 +106,8 @@ CASES = {
         after="install"),
 
     "trial: one start, then without the driver": case(
-        boot("install --once 2,3", cpus=ALL, status="", order="0000", files="trial.cfg trial.efi"),
+        boot("install --once 2,3", cpus=ALL, status="", order="0000", files="trial.cfg trial.efi",
+             output=r"The firmware has not started the trial yet\."),
         boot("status", cpus=HIDDEN, status="", trial=r"load=hidden ready=already image=already patched=1 threads=4 .*",
              before="0000", active="", output=r"This start was the trial\.\n(.*\n)*.*2,3 are hidden"),
         boot("status", cpus=ALL, status="", before="0000", active="", output=r"trial has not worked(.*\n)*.*2,3 are visible"),

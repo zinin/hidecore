@@ -197,6 +197,15 @@ static void test_variants(const uint8_t *real, size_t len)
 	check(seen == 16, "only thread 3: %u seen", seen);
 	free(t);
 
+	/* With SMT switched off in the BIOS thread 3 is gone too, but the number tells the reason. */
+	t = copy(real, len);
+	t[0x44 + 3] = 0x63;
+	t[0x48] = 0;
+	fix_sum(t, len);
+	untouched(t, len, core1, 2, 0, MADT_OTHER, "SMT switched off");
+	check(seen == 15, "SMT switched off: %u seen", seen);
+	free(t);
+
 	/* A duplicate id in the list still hides both threads. */
 	static const uint32_t dup[] = {2, 2, 3};
 
