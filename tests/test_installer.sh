@@ -473,7 +473,7 @@ run_checks() {
 	rm -f "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg" "$TRIAL"
 	expect_last_ids_fail "last_ids: no file" "" "name the APIC ids to hide"
 
-	# 13. entries(): match the whole \EFI\hidecore\<name>.efi path, case-insensitively, across partitions.
+	# 13. entries(): match the whole \EFI\hidecore\<name>.efi path, case-insensitively, across partitions and libefivar formats.
 	# shellcheck disable=SC2329 # overrides efibootmgr for entries()
 	efibootmgr() {
 		p='PciRoot(0x0)/Pci(0x2,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)/HD(1,GPT,cb79d794-d861-423b-9b5b-3dd50c9f17c9,0x800,0x3c000)'
@@ -487,6 +487,21 @@ run_checks() {
 	}
 	expect_eq "entries: hidecore" "$(entries hidecore | xargs)" "0000 0002"
 	expect_eq "entries: trial" "$(entries trial | xargs)" "0001"
+
+	# Older libefivar wraps the path in File(...).
+	# shellcheck disable=SC2329 # overrides efibootmgr for entries()
+	efibootmgr() {
+		p='PciRoot(0x0)/Pci(0x2,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)/HD(1,GPT,cb79d794-d861-423b-9b5b-3dd50c9f17c9,0x800,0x3c000)'
+		p2='PciRoot(0x0)/Pci(0x3,0x0)/NVMe(0x1,00-00-00-00-00-00-00-00)/HD(2,GPT,11111111-2222-3333-4444-555555555555,0x800,0x3c000)'
+		printf 'DriverOrder: 0000,0001\n'
+		printf 'Driver0000* hidecore: hide broken CPU cores\t%s/File(\\EFI\\hidecore\\hidecore.efi)\n' "$p"
+		printf 'Driver0001* hidecore: hide broken CPU cores\t%s/File(\\EFI\\hidecore\\trial.efi)hidecore-once\n' "$p"
+		printf 'Driver0002  hidecore: hide broken CPU cores\t%s/File(\\efi\\HIDECORE\\hidecore.efi)\n' "$p2"
+		printf 'Driver0003* other\t%s/File(\\EFI\\other\\hidecore\\hidecore.efi)\n' "$p"
+		printf 'Driver0004* tools\t%s/File(\\tools\\hidecore\\hidecore.efi)\n' "$p"
+	}
+	expect_eq "entries (File): hidecore" "$(entries hidecore | xargs)" "0000 0002"
+	expect_eq "entries (File): trial" "$(entries trial | xargs)" "0001"
 	# shellcheck disable=SC2329 # restores empty stub for functions loaded from hidecore.sh
 	efibootmgr() { :; }
 }
