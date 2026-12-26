@@ -216,13 +216,13 @@ static char *put_number(char *to, UINT64 v, unsigned int base)
 }
 
 /*
- * The line looks like "hidecore 2.0: load=no-madt ready=hidden image=already patched=1 threads=16 madt=0x92f58000". The steps
- * stand in the order of time; a step is left out only if its outcome repeats both its own last one and the last one overall.
- * If the driver could not begin, the line is "hidecore 2.0: stopped=no-config" (or bad-config, other-cpu, trial-failed).
+ * The line looks like "hidecore 2.0: load=no-madt ready=hidden image=already patched=1 threads=16 apic=2,3 madt=0x92f58000". The
+ * steps stand in the order of time; a step is left out only if its outcome repeats both its own last one and the last one
+ * overall. If the driver could not begin, the line is "hidecore 2.0: stopped=no-config" (or bad-config, other-cpu, trial-failed).
  */
 static void report(const char *stopped)
 {
-	static char text[sizeof(trace) + 96];
+	static char text[sizeof(trace) + CONFIG_MAX_IDS * 11 + 128];
 	char *p = put(text, "hidecore " HIDECORE_VERSION ":");
 
 	if (stopped) {
@@ -231,6 +231,12 @@ static void report(const char *stopped)
 		p = put(p, trace);
 		p = put_number(put(p, " patched="), patched, 10);
 		p = put_number(put(p, " threads="), threads, 10);
+		p = put(p, " apic=");
+		for (unsigned int i = 0; i < config.n_ids; i++) {
+			if (i)
+				*p++ = ',';
+			p = put_number(p, config.ids[i], 10);
+		}
 		p = put_number(put(p, " madt=0x"), madt_address, 16);
 	}
 	*p++ = '\n';

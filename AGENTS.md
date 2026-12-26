@@ -40,7 +40,8 @@ All four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecor
 - **A trial has everything of its own:** `trial.efi`, `trial.cfg`, the variable `HideCoreTrial`. It never replaces the installed driver,
   because GRUB may start that one, and it must not go on if it could not switch its entry off.
 - **While threads are hidden, the table does not show how many there are.** The driver counts them before it hides any and writes the
-  number into its status, and the installer takes it from there.
+  number into its status, and the installer takes it from there. The driver also writes which ids it hides (`apic=`), so the
+  installer can tell its own hidden threads from those the BIOS has switched off.
 - **The entry point is `efi_start` in `src/start.S`:** the startup code of gnu-efi loses RSI and RDI, which firmware expects back.
 - **The driver must not touch its options after `_entry` returns:** GRUB frees them.
 - **APIC ids, CPU numbers in Linux and processor numbers in Windows are three different things.** The driver and its settings know only

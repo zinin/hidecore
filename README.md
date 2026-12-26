@@ -152,7 +152,7 @@ Otherwise the PC starts as usual, with all cores.
 
 The table is not always there when the driver starts, and firmware may write it anew. So the driver checks it three times: when it
 starts, when the firmware is ready to boot, and when the firmware loads the next file. `hidecore.sh status` shows what happened.
-This line is from the NucBox, from version 1.1; version 2.0 adds `threads=`:
+This line is from the NucBox, from version 1.1; version 2.0 adds `threads=` and `apic=`:
 
 ```
 hidecore 1.1: load=no-madt image=no-madt ready=hidden image=already patched=1 madt=0x92f58000
@@ -168,6 +168,7 @@ hidecore 1.1: load=no-madt image=no-madt ready=hidden image=already patched=1 ma
 | `stopped=` | the driver did not begin: `no-config` or `bad-config`, the settings are missing or unclear; `other-cpu`, they are for another processor; `trial-failed`, a trial could not switch its entry off |
 | `patched` | how many times the table was changed; more than 1 means that the firmware wrote it anew |
 | `threads` | how many threads the PC has, with the hidden ones |
+| `apic` | APIC ids of the threads the driver is to hide |
 
 The settings lie next to the driver, in `EFI/hidecore/hidecore.cfg`:
 

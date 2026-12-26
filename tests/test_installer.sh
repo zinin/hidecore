@@ -13,6 +13,8 @@ trap 'rm -rf "$tmp"' EXIT
 # shellcheck disable=SC2034 # used by the functions loaded from hidecore.sh
 CPUINFO=$tmp/cpuinfo
 # shellcheck disable=SC2034 # used by the functions loaded from hidecore.sh
+SMT=$tmp/smt
+# shellcheck disable=SC2034 # used by the functions loaded from hidecore.sh
 MADT=$tmp/madt
 # shellcheck disable=SC2034 # used by the functions loaded from hidecore.sh
 MOUNTS=$tmp/mounts
@@ -160,8 +162,9 @@ expect_refuse() {
 }
 
 run_checks() {
-	rm -rf "$esp" "$STATUS" "$TRIAL" "$MADT" "$CPUINFO" "$MOUNTS"
+	rm -rf "$esp" "$STATUS" "$TRIAL" "$MADT" "$CPUINFO" "$MOUNTS" "$SMT"
 	mkdir -p "$cfg_dir"
+	echo on >"$SMT"
 
 	# 1. SMT, four cores, APIC ids 0..7.
 	write_madt 0:1 1:1 2:1 3:1 4:1 5:1 6:1 7:1
@@ -292,6 +295,87 @@ run_checks() {
 	expect_eq "fat_device: space in dir" "$(fat_device "/mnt/my esp")" "/dev/sda1"
 	expect_eq "fat_device: last vfat mount wins" "$(fat_device "/mnt/stacked")" "/dev/nvme0n1p2"
 	expect_eq "fat_device: non-vfat on top" "$(fat_device "/mnt/covered")" ""
+
+	# 10. Threads that Linux does not see (maxcpus=1, nosmt, offline CPUs, already hidden, BIOS-disabled).
+	# maxcpus=1 with SMT on, 8 threads, Linux sees only processor 0 (id 0).
+	rm -f "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg" "$STATUS" "$TRIAL"
+	echo on >"$SMT"
+	write_madt 0:1 1:1 2:1 3:1 4:1 5:1 6:1 7:1
+	write_cpuinfo 0:0:0:0
+	expect_accept "maxcpus=1 smt: 2,3" "2,3"
+	expect_refuse "maxcpus=1 smt: 2" "2" "threads 2,3 are one core"
+	expect_refuse "maxcpus=1 smt: 3" "3" "threads 2,3 are one core"
+	expect_refuse "maxcpus=1 smt: 1" "1" "core 0 cannot be hidden"
+	expect_refuse "maxcpus=1 smt: 0,1" "0,1" "core 0 cannot be hidden"
+	expect_refuse "maxcpus=1 smt: 2,3,4" "2,3,4" "threads 4,5 are one core"
+
+	# Same with $SMT missing (assume SMT).
+	rm -f "$SMT"
+	expect_accept "maxcpus=1 no-smt-file: 2,3" "2,3"
+	expect_refuse "maxcpus=1 no-smt-file: 2" "2" "threads 2,3 are one core"
+	expect_refuse "maxcpus=1 no-smt-file: 3" "3" "threads 2,3 are one core"
+	expect_refuse "maxcpus=1 no-smt-file: 1" "1" "core 0 cannot be hidden"
+	expect_refuse "maxcpus=1 no-smt-file: 0,1" "0,1" "core 0 cannot be hidden"
+	expect_refuse "maxcpus=1 no-smt-file: 2,3,4" "2,3,4" "threads 4,5 are one core"
+
+	# Processor without SMT (notsupported), ids 0..3, Linux sees only processor 0.
+	echo notsupported >"$SMT"
+	write_madt 0:1 1:1 2:1 3:1
+	write_cpuinfo 0:0:0:0
+	expect_accept "maxcpus=1 no smt: 3" "3"
+	expect_accept "maxcpus=1 no smt: 1" "1"
+
+	# Thread 3 alone switched off in Linux.
+	echo on >"$SMT"
+	write_madt 0:1 1:1 2:1 3:1
+	write_cpuinfo 0:0:0:0 1:0:0:1 2:0:1:2
+	expect_refuse "offline thread 3: 2" "2" "threads 2,3 are one core"
+	expect_accept "offline thread 3: 2,3" "2,3"
+
+	# 2 and 3 hidden by the driver (status variable with apic=2,3).
+	write_madt 0:1 1:1 2:0 3:0 4:1 5:1 6:1 7:1
+	write_cpuinfo 0:0:0:0 1:0:0:1 2:0:2:4 3:0:2:5 4:0:3:6 5:0:3:7
+	rm -f "$TRIAL"
+	write_var "$STATUS" "hidecore 2.0: load=hidden ready=already image=already patched=1 threads=8 apic=2,3 madt=0x1000"
+	expect_accept "hidden in status: 2,3" "2,3"
+	expect_accept "hidden in status: 4,5" "4,5"
+	expect_refuse "hidden in status: 2" "2" "threads 2,3 are one core"
+	expect_refuse "hidden in status: 3" "3" "threads 2,3 are one core"
+
+	# Same with the report in the trial's variable.
+	rm -f "$STATUS"
+	write_var "$TRIAL" "hidecore 2.0: load=hidden ready=already image=already patched=1 threads=8 apic=2,3 madt=0x1000"
+	expect_accept "hidden in trial: 2,3" "2,3"
+	expect_accept "hidden in trial: 4,5" "4,5"
+	expect_refuse "hidden in trial: 2" "2" "threads 2,3 are one core"
+	expect_refuse "hidden in trial: 3" "3" "threads 2,3 are one core"
+
+	# Version 1.1 status line (no apic=) and no settings file.
+	rm -f "$TRIAL" "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg"
+	write_var "$STATUS" "hidecore 1.1: load=no-madt ready=hidden image=already patched=1 madt=0x1000"
+	expect_accept "hidden v1.1: 2,3" "2,3"
+	expect_refuse "hidden v1.1: 2" "2" "threads 2,3 are one core"
+
+	# 2 and 3 off, no variables at all: accepted with hidecore.cfg, refused without it.
+	rm -f "$STATUS" "$TRIAL"
+	printf 'cpu=Test CPU\nthreads=8\napic=2,3\n' >"$cfg_dir/hidecore.cfg"
+	expect_accept "off with cfg only: 2,3" "2,3"
+	rm -f "$cfg_dir/hidecore.cfg"
+	expect_refuse "off without vars or cfg: 2,3" "2,3" "switched off on this PC, and not by hidecore"
+
+	# Entries 12 and 13 never switched on: refused alone and also when 2,3 are hidden by hidecore.
+	write_madt 0:1 1:1 2:0 3:0 4:1 5:1 12:0 13:0
+	write_cpuinfo 0:0:0:0 1:0:0:1 2:0:2:4 3:0:2:5
+	rm -f "$STATUS" "$TRIAL" "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg"
+	expect_refuse "bios-off 12,13 alone" "12,13" "APIC id 12 is switched off on this PC, and not by hidecore"
+	write_var "$STATUS" "hidecore 2.0: load=hidden ready=already image=already patched=1 threads=6 apic=2,3 madt=0x1000"
+	expect_refuse "bios-off 12,13 while 2,3 hidden" "12,13" "APIC id 12 is switched off on this PC, and not by hidecore"
+
+	# SMT switched off in the BIOS: odd ids off in table, driver has not hidden anything.
+	write_madt 0:1 1:0 2:1 3:0 4:1 5:0
+	write_cpuinfo 0:0:0:0 1:0:1:2 2:0:2:4
+	rm -f "$STATUS" "$TRIAL" "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg"
+	expect_accept "smt off in bios: 2" "2"
 }
 
 orig_path=$PATH

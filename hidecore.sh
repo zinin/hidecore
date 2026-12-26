@@ -15,6 +15,7 @@ LABEL='hidecore: hide broken CPU cores'
 DIR=EFI/hidecore
 VARS=/sys/firmware/efi/efivars
 CPUINFO=/proc/cpuinfo
+SMT=/sys/devices/system/cpu/smt/control
 MADT=/sys/firmware/acpi/tables/APIC
 MOUNTS=/proc/mounts
 # Every file in efivarfs begins with four bytes of attributes.
@@ -114,19 +115,46 @@ settings() {
 	fi
 }
 
+setting_in() {
+	[ -f "$2" ] || return 0
+	tr -d '\r' <"$2" | sed -n "/^[[:blank:]]*$1[[:blank:]]*=/ { s///; s/^[[:blank:]]*//; s/[[:blank:]]*$//; p; }"
+}
+
 setting() {
-	f=$(settings)
-	[ -f "$f" ] || return 0
-	tr -d '\r' <"$f" | sed -n "/^[[:blank:]]*$1[[:blank:]]*=/ { s///; s/^[[:blank:]]*//; s/[[:blank:]]*$//; p; }"
+	setting_in "$1" "$(settings)"
+}
+
+in_list() {
+	case ",$2," in *",$1,"*) return 0 ;; esac
+	return 1
 }
 
 # How many of the APIC ids $1 are in the list $2.
 count() {
 	n=0
 	for id in $(echo "$1" | tr , ' '); do
-		case ",$2," in *",$id,"*) n=$((n + 1)) ;; esac
+		in_list "$id" "$2" && n=$((n + 1)) || true
 	done
 	echo "$n"
+}
+
+# Which off threads in the table belong to hidecore: "*" (version 1.1, which did not write apic=), a comma-separated list of
+# APIC ids, or empty.
+our_hidden() {
+	if [ -f "$TRIAL" ] || [ -f "$STATUS" ]; then
+		lines=$(cat "$TRIAL" "$STATUS" 2>/dev/null | tr '\0' ' ' | grep '=hidden' || true)
+		[ -n "$lines" ] || return 0
+		if printf '%s\n' "$lines" | grep -qv ' apic='; then
+			echo '*'
+			return 0
+		fi
+		printf '%s\n' "$lines" | sed -n 's/.* apic=\([0-9,]*\).*/\1/p' | tr '\n' ','
+	else
+		{
+			setting_in apic "$esp/$DIR/hidecore.cfg"
+			setting_in apic "$esp/$DIR/trial.cfg"
+		} | sed 's/[[:blank:]]*,[[:blank:]]*/,/g' | tr '\n' ','
+	fi
 }
 
 check_ids() {
@@ -134,10 +162,13 @@ check_ids() {
 	total=$(count "$ids" "$ids")
 	# CONFIG_MAX_IDS in src/config.h
 	[ "$total" -le 64 ] || die "too many APIC ids: at most 64 can be hidden"
-	[ "$(count "$ids" "$(table | cut -d ' ' -f 1 | tr '\n' ',')")" = "$total" ] ||
+	t=$(table)
+	all_ids=$(printf '%s\n' "$t" | cut -d ' ' -f 1 | tr '\n' ',')
+	[ "$(count "$ids" "$all_ids")" = "$total" ] ||
 		die "not all of these APIC ids exist on this PC: $ids; see: hidecore.sh list"
+	linux_cores=$(cores)
 	first=1
-	cores | while read -r name _ core; do
+	printf '%s\n' "$linux_cores" | while read -r name _ core; do
 		given=$(count "$core" "$ids")
 		if [ "$given" -gt 0 ]; then
 			[ -z "$first" ] || die "core $name cannot be hidden: the PC starts on it"
@@ -145,6 +176,38 @@ check_ids() {
 		fi
 		first=
 	done || exit 1
+
+	# /proc/cpuinfo omits threads that Linux does not run on (maxcpus=1, nosmt, offline CPUs, or threads hidecore already hid).
+	# Check each named id against the ACPI table too, and pair SMT siblings by the lowest bit when Linux does not see both.
+	on_ids=$(printf '%s\n' "$t" | awk '$2 { print $1 }' | tr '\n' ',')
+	ours=$(our_hidden)
+	linux_ids=$(printf '%s\n' "$linux_cores" | cut -d ' ' -f 3 | tr '\n' ',')
+	boot_line=$(printf '%s\n' "$linux_cores" | head -n 1)
+	boot_core=${boot_line%% *}
+	boot_ids=${boot_line##* }
+	boot_id=${boot_ids%%,*}
+	smt=1
+	[ "$(cat "$SMT" 2>/dev/null || true)" != notsupported ] || smt=
+	for id in $(echo "$ids" | tr , ' '); do
+		if ! in_list "$id" "$on_ids" && [ "$ours" != '*' ] && ! in_list "$id" "$ours"; then
+			die "the thread with APIC id $id is switched off on this PC, and not by hidecore"
+		fi
+		[ -n "$smt" ] || continue
+		neighbour=$((id ^ 1))
+		if in_list "$id" "$linux_ids" && in_list "$neighbour" "$linux_ids"; then
+			continue
+		fi
+		if [ "$id" = "$boot_id" ] || [ "$neighbour" = "$boot_id" ]; then
+			die "core $boot_core cannot be hidden: the PC starts on it"
+		fi
+		if in_list "$neighbour" "$on_ids" ||
+			{ in_list "$neighbour" "$all_ids" && { [ "$ours" = '*' ] || in_list "$neighbour" "$ours"; }; }; then
+			if ! in_list "$neighbour" "$ids"; then
+				if [ "$id" -lt "$neighbour" ]; then pair="$id,$neighbour"; else pair="$neighbour,$id"; fi
+				die "threads $pair are one core, name all of them"
+			fi
+		fi
+	done
 }
 
 # Numbers of the Driver#### entries that start our file $1.efi.

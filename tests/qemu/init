@@ -88,7 +88,7 @@ do_step() {
 	full-esp) full_esp ;;
 	no-order) no_order ;;
 	switched-off) echo 0 | tee /sys/devices/system/cpu/cpu[23]/online && /hidecore.sh list &&
-		unshare -U /hidecore.sh list && /hidecore.sh install 2,3 ;;
+		unshare -U /hidecore.sh list && ! /hidecore.sh install 2 && /hidecore.sh install 2,3 ;;
 	delete-driver) rm $dir/hidecore.efi ;;
 	delete-settings) rm $dir/hidecore.cfg ;;
 	damage-settings) echo 'hide everything' >>$dir/hidecore.cfg ;;

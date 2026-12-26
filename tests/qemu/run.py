@@ -67,9 +67,15 @@ CASES = {
              # AMI firmware needs the complete path, from PciRoot on
              output=r"Driver0000\* hidecore: .*\tPciRoot\((.*\n)*.*2,3 are visible")),
     "the driver works; install again with the same ids": case(
-        boot("install", cpus=HIDDEN, status=r"load=hidden ready=already image=already patched=1 threads=4 madt=0x[0-9a-f]+",
+        boot("install", cpus=HIDDEN,
+             status=r"load=hidden ready=already image=already patched=1 threads=4 apic=2,3 madt=0x[0-9a-f]+",
              before="0000", order="0001", files="hidecore.cfg hidecore.efi", output=r"2,3 are hidden"),
         boot("status", cpus=HIDDEN, status=r"load=hidden .*", output=r"2,3 are hidden"),
+        after="install"),
+    "half of a hidden core is refused": case(
+        boot("fails: install 2", cpus=HIDDEN, status=r"load=hidden .* apic=2,3 .*",
+             output=r"threads 2,3 are one core, name all of them"),
+        boot(cpus=HIDDEN, status=r"load=hidden .* apic=2,3 .*"),
         after="install"),
     "remove": case(
         boot("remove", cpus=HIDDEN, before="0000", order="", files=""),
@@ -79,7 +85,8 @@ CASES = {
     "the broken core is switched off in Linux": case(
         boot("switched-off", cpus=ALL, smp="4,maxcpus=8,sockets=1,cores=4,threads=2",
              output=r"\| 0 +0,1 +0,1 .*\n\| .*switched off.*\n\| .*: 0 1 2 3\n(.*\n)*"
-                    r"\| Run it with sudo to see the APIC ids of all processors\.\n(.*\n)*.*2,3 are visible"),
+                    r"\| Run it with sudo to see the APIC ids of all processors\.\n(.*\n)*"
+                    r"\| hidecore: threads 2,3 are one core, name all of them\n(.*\n)*.*2,3 are visible"),
         boot(cpus=HIDDEN, status=r"load=hidden .*", smp="4,maxcpus=8,sockets=1,cores=4,threads=2")),
     "APIC ids are not CPU numbers": case(
         boot("install 5", cpus={0, 1, 2, 4, 5, 6}, smp=GAPS, output=r"5 are visible"),
