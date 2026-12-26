@@ -14,14 +14,15 @@ It was made for a GMKtec NucBox M7 Ultra mini PC (Ryzen 7 PRO 6850U) that crashe
 | Core 1 | Windows 11 | Linux |
 |---|---|---|
 | visible | 0 of 3 starts | 0 of 2 starts |
-| hidden | 4 of 4 | 7 of 7 |
+| hidden | 10 of 10 | 11 of 11 |
 
-In seven of the eleven starts with the core hidden, GRUB had hidden it with a few commands; in the other four the driver did.
+In seven of the twenty-one starts with the core hidden, GRUB had hidden it with a few commands; in the other fourteen the driver
+did.
 
 How we found the broken core, and the surprises the BIOS had for the driver: **[the whole story](docs/story.md)**.
 
-> **State of the project.** The owner's PC runs version 1.1, which had its core numbers built in. Version 2.0, published here,
-> reads them from a file, so that others can use it. So far 2.0 has been tested only in virtual machines, with Linux.
+> **State of the project.** Version 2.0 has run on one real PC so far, the owner's: the firmware has started it there with Linux
+> and with Windows, and GRUB with Linux. Everything else has been tested in virtual machines, with Linux.
 
 ## Is this your case?
 
@@ -180,10 +181,10 @@ it, and the PC does not start on one of them. Otherwise the PC starts as usual, 
 
 The table is not always there when the driver starts, and firmware may write it anew. So the driver checks it three times: when it
 starts, when the firmware is ready to boot, and when the firmware loads the next file. `hidecore.sh status` shows what happened.
-This line is from the NucBox, from version 1.1; version 2.0 adds `threads=` and `apic=`:
+This line is from the NucBox:
 
 ```
-hidecore 1.1: load=no-madt image=no-madt ready=hidden image=already patched=1 madt=0x92f58000
+hidecore 2.0: load=no-madt image=no-madt ready=hidden image=already patched=1 threads=16 apic=2,3 madt=0x92f58000
 ```
 
 | Word | Meaning |

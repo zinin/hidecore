@@ -118,12 +118,35 @@ Starts on the real PC on 25 and 26 December 2026, without `idle=poll`:
 | visible | Windows | after warming up to 68–87 °C | 0 of 3 |
 | visible | Linux | after warming up to 85–87 °C | 0 of 2 |
 | hidden by GRUB | Linux | no warming up | 6 of 6 |
-| hidden by the driver | Linux | no warming up | 1 of 1 |
+| hidden by the driver | Linux | no warming up | 5 of 5 |
 | hidden by GRUB | Windows | no warming up | 1 of 1 |
-| hidden by the driver | Windows | no warming up | 3 of 3 |
+| hidden by the driver | Windows | no warming up | 9 of 9 |
 
 A core that corrupts data may have damaged files, so we checked the disks: 374 GB on btrfs, two NTFS volumes, and the system
 files of Windows. No damage was found.
+
+## The fourth surprise
+
+The first driver had the numbers of this one core built in. Version 2.0 reads them from a file, so that others can use it. It had
+passed all its tests in virtual machines. On the real PC the firmware started it at once. GRUB, the second line of defence, did
+not: the core stayed visible, and Linux started with the spare parameter `idle=poll`, as planned for such a case.
+
+The log of the TPM, which records everything that takes part in a start, showed the place: GRUB had read the file and refused it.
+Since version 2.12, the GRUB of Debian and Ubuntu does not leave EFI files to the firmware. It loads them itself, with the module
+`peimage`, and this module takes applications but no drivers. The GRUB in our virtual machines had been put together for the tests,
+without it. After `rmmod peimage` the same file works, in the virtual machines and on the real PC.
+
+Other PCs would have fared worse. On Ubuntu 24.04 and Debian 13 the module does not recover from such a refusal, and GRUB cannot
+load Linux either.
+
+## The fifth surprise
+
+The same evening the owner connected a graphics card, an RTX 3090, to the OCuLink port. Now GRUB refused to start Windows: core 1
+"could not be hidden". But it was hidden. With the card in place, this BIOS puts the table of processors 4 KB lower in memory. The
+driver looks for the table in every start, so it had found it there. The GRUB script on this PC was still the first one, older
+than this repository. It looked at a fixed address, found something else, and raised a false alarm.
+
+The script in this repository knows no addresses, it asks the driver. With it Windows started, with the card and seven cores.
 
 ## What we do not know
 
@@ -138,6 +161,8 @@ files of Windows. No damage was found.
 2. Make Linux keep early panics: on Ubuntu, add `efi_pstore` to `/etc/initramfs-tools/modules` and run `update-initramfs -u`.
 3. Try the disks and the memory in another PC. That separates the box from everything else.
 4. Treat a parameter that helps, like `idle=poll`, as a clue and not as a cure.
+5. Test with the GRUB that people have on their disks, not with one put together for the tests.
+6. Look the table up in every start and never write its address down: one more card in the PC can move it.
 
 ## Who is "we"
 
