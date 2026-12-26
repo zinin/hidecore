@@ -14,6 +14,9 @@ set -eu
 LABEL='hidecore: hide broken CPU cores'
 DIR=EFI/hidecore
 VARS=/sys/firmware/efi/efivars
+CPUINFO=/proc/cpuinfo
+MADT=/sys/firmware/acpi/tables/APIC
+MOUNTS=/proc/mounts
 # Every file in efivarfs begins with four bytes of attributes.
 STATUS=$VARS/HideCoreStatus-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
 TRIAL=$VARS/HideCoreTrial-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
@@ -36,7 +39,7 @@ fat_device() {
 			gsub(/\\040/, " ", $2)
 			if ($2 == ENVIRON["HIDECORE_DIR"]) dev = ($3 == "vfat" ? $1 : "")
 		}
-		END { if (dev) print dev }' /proc/mounts
+		END { if (dev) print dev }' "$MOUNTS"
 }
 
 find_esp() {
@@ -65,13 +68,13 @@ cores() {
 				ids[name] = $2
 			}
 		}
-		END { for (i = 1; i <= n; i++) print order[i], cpus[order[i]], ids[order[i]] }' /proc/cpuinfo
+		END { for (i = 1; i <= n; i++) print order[i], cpus[order[i]], ids[order[i]] }' "$CPUINFO"
 }
 
 # A line per thread in the ACPI table of processors, hidden ones too: its APIC id, then its flag bits (0 absent or hidden,
 # 1 or 3 enabled, 2 online-capable).
 table() {
-	od -An -v -tu1 /sys/firmware/acpi/tables/APIC | awk '
+	od -An -v -tu1 "$MADT" | awk '
 		{ for (i = 1; i <= NF; i++) b[n++] = $i }
 		END {
 			for (o = 44; o + 1 < n && b[o + 1] > 1; o += b[o + 1]) {
@@ -94,7 +97,7 @@ threads() {
 }
 
 cpu_name() {
-	sed -n 's/^model name[[:blank:]]*: //p' /proc/cpuinfo | head -n 1
+	sed -n 's/^model name[[:blank:]]*: //p' "$CPUINFO" | head -n 1
 }
 
 # Did the driver work as a trial during this start?
@@ -251,7 +254,7 @@ show_status() {
 		show "What the trial did during this start:" "$(tail -c +5 "$TRIAL" 2>/dev/null)"
 		if trial_ran; then echo "This start was the trial."; else echo "The trial has not worked during this start."; fi
 	fi
-	echo "Linux runs on $(grep -c '^processor' /proc/cpuinfo) threads."
+	echo "Linux runs on $(grep -c '^processor' "$CPUINFO") threads."
 	ids=$(setting apic | sed 's/[[:blank:]]*,[[:blank:]]*/,/g')
 	[ -n "$ids" ] || return 0
 	t=$(table)

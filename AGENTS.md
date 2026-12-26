@@ -8,8 +8,8 @@ its status line means: read it before any change.
 - **When in doubt, the driver changes nothing.** A PC that starts with a broken core is better than one that does not start. Do not
   relax a check to make something work: add the case to the tests and find out why the table or the file did not pass.
 - **Decisions live where they can be tested.** `src/madt.c` (the table) and `src/config.c` (the settings) contain nothing of UEFI and
-  have tests with sanitizers. The driver, the installer and the GRUB script are tested in virtual machines. A change starts
-  with a test that fails.
+  have tests with sanitizers; what the installer decides is tested in `tests/test_installer.sh`. The driver, what the installer
+  does, and the GRUB script are tested in virtual machines. A change starts with a test that fails.
 - **Somebody's PC is not a test bench.** Installing the driver, restarting, any change on a real PC: only after its owner has
   agreed to exactly that. A new build goes to a real PC with `--once` first.
 - **Say what has run on real hardware and what has not.** Passing `make vm-test` is not a hardware test. The state is in `README.md`.
@@ -22,7 +22,7 @@ its status line means: read it before any change.
 |---|---|
 | `make` | builds `build/hidecore.efi` |
 | `make lint` | shellcheck and the syntax of the test script |
-| `make test` | the table, the settings file and the entry point, seconds |
+| `make test` | the table, the settings file, the entry point and the decisions of the installer, seconds |
 | `make vm-test` | everything in QEMU with OVMF, a few minutes; `JOBS=12` runs more machines at once |
 | `tests/qemu/run.py GRUB` | only the cases with this word in the name |
 

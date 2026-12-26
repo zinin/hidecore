@@ -195,7 +195,7 @@ board, the BIOS version, and the output of `hidecore.sh status`.
 
 ```bash
 make lint      # shellcheck
-make test      # the settings file and the table: real, damaged, and 600 thousand random ones
+make test      # the settings file, the table (real, damaged, and 600 thousand random ones), and the decisions of the installer
 make vm-test   # the driver, the installer and GRUB in virtual machines with UEFI firmware, a few minutes
 ```
 
