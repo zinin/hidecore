@@ -213,9 +213,11 @@ check_ids() {
 	done
 }
 
-# Numbers of the Driver#### entries that start our file $1.efi.
+# Numbers of the Driver#### entries that start \EFI\hidecore\$1.efi. Entries on other partitions count too, on purpose: the
+# broken core belongs to the PC and not to a disk, so there must be only one driver, and an entry that points to a partition or
+# a slot that no longer exists cannot be recognised by anything but this path.
 entries() {
-	efibootmgr --driver --verbose | grep -i "hidecore\\\\$1\\.efi" | sed -n 's/^Driver\([0-9A-Fa-f]\{4\}\).*/\1/p'
+	efibootmgr --driver --verbose | grep -i "/\\\\EFI\\\\hidecore\\\\$1\\.efi" | sed -n 's/^Driver\([0-9A-Fa-f]\{4\}\).*/\1/p'
 }
 
 delete_entries() {
