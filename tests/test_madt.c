@@ -183,10 +183,27 @@ static void test_variants(const uint8_t *real, size_t len)
 {
 	uint8_t *t = copy(real, len);
 
-	/* The table has only one of the two threads. */
+	/* The number of processors is right, but one id is missing, so the ids have been given out anew. */
 	t[0x44 + 3] = 0x63;
 	fix_sum(t, len);
-	check(hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN && !t[0x40] && t[0x48] == 1 && !sum(t, len), "one thread");
+	untouched(t, len, core1, 2, 0, MADT_NO_CPU, "only thread 2");
+	check(seen == 16, "only thread 2: %u seen", seen);
+	free(t);
+
+	t = copy(real, len);
+	t[0x3c + 3] = 0x63;
+	fix_sum(t, len);
+	untouched(t, len, core1, 2, 0, MADT_NO_CPU, "only thread 3");
+	check(seen == 16, "only thread 3: %u seen", seen);
+	free(t);
+
+	/* A duplicate id in the list still hides both threads. */
+	static const uint32_t dup[] = {2, 2, 3};
+
+	t = copy(real, len);
+	check(hide(t, len, dup, ARRAY_SIZE(dup), 16, 0) == MADT_HIDDEN && !t[0x40] && !t[0x48] && !sum(t, len),
+	      "duplicate id in list");
+	check(seen == 16, "duplicate id in list: %u seen", seen);
 	free(t);
 
 	/* Online Capable (bit 1) goes too: otherwise the OS could start the processor later. */
@@ -223,6 +240,28 @@ static void test_variants(const uint8_t *real, size_t len)
 	check(hide(t, xlen, core1, 2, 3, 1) == MADT_HIDDEN && t[44 + 8] == 1 && !t[60 + 8] && !t[76 + 8] && !sum(t, xlen),
 	      "x2APIC entries");
 	check(hide(t, xlen, core1, 2, 3, 1) == MADT_ALREADY, "x2APIC entries: second call");
+
+	/* x2APIC with one of the two ids missing: right count, still refused with NO_CPU. */
+	uint8_t *x = copy(t, xlen), *xbefore;
+
+	put32(x + 44 + 16 + 8, 1);
+	put32(x + 44 + 32 + 4, 99);
+	put32(x + 44 + 32 + 8, 1);
+	fix_sum(x, xlen);
+	xbefore = copy(x, xlen);
+	check(hide(x, xlen, core1, 2, 3, 1) == MADT_NO_CPU && seen == 3 && !memcmp(x, xbefore, xlen), "x2APIC: only thread 2");
+	free(xbefore);
+	free(x);
+
+	x = copy(t, xlen);
+	put32(x + 44 + 16 + 4, 99);
+	put32(x + 44 + 16 + 8, 1);
+	put32(x + 44 + 32 + 8, 1);
+	fix_sum(x, xlen);
+	xbefore = copy(x, xlen);
+	check(hide(x, xlen, core1, 2, 3, 1) == MADT_NO_CPU && seen == 3 && !memcmp(x, xbefore, xlen), "x2APIC: only thread 3");
+	free(xbefore);
+	free(x);
 	free(t);
 }
 
@@ -272,14 +311,19 @@ static void test_fuzz(const uint8_t *real, size_t len, unsigned int rounds)
 		if (got != MADT_HIDDEN) {
 			bad = !!memcmp(t, before, len);
 		} else {
-			unsigned int flags = 0;
+			unsigned int flags = 0, ids_seen = 0;
 
 			for (size_t o = 44; o < len; o += before[o + 1]) {
-				int hit = (before[o] == 0 && (before[o + 3] == 2 || before[o + 3] == 3)) ||
+				int is2 = (before[o] == 0 && before[o + 3] == 2) ||
 					  (before[o] == 9 && !before[o + 5] && !before[o + 6] && !before[o + 7] &&
-					   (before[o + 4] == 2 || before[o + 4] == 3));
+					   before[o + 4] == 2);
+				int is3 = (before[o] == 0 && before[o + 3] == 3) ||
+					  (before[o] == 9 && !before[o + 5] && !before[o + 6] && !before[o + 7] &&
+					   before[o + 4] == 3);
+				int hit = is2 || is3;
 				size_t f = o + (before[o] == 9 ? 8 : 4);
 
+				ids_seen |= (unsigned int)is2 | ((unsigned int)is3 << 1);
 				for (size_t i = o; i < o + before[o + 1]; i++) {
 					if (hit && i == f) {
 						bad |= t[i] != (before[i] & ~3);
@@ -291,7 +335,7 @@ static void test_fuzz(const uint8_t *real, size_t len, unsigned int rounds)
 			}
 			for (size_t i = 0; i < 44; i++)
 				bad |= i != 9 && t[i] != before[i];
-			bad |= sum(t, len) || !flags;
+			bad |= sum(t, len) || !flags || ids_seen != 3;
 		}
 		if (bad) {
 			check(0, "random damage: round %u, result %d", r, got);

@@ -167,7 +167,7 @@ hidecore 1.1: load=no-madt image=no-madt ready=hidden image=already patched=1 ma
 | `now` | the driver was started by GRUB and not by the firmware |
 | `hidden`, `already` | the threads have been hidden at this step; were hidden before |
 | `no-acpi`, `no-madt` | the table is not there yet, or the list of ACPI tables is damaged; the next step tries again |
-| `no-cpu`, `other-cores`, `bad-table`, `many-tables`, `refused` | no such threads; another number of threads than at the installation; the table is damaged; the PC has several tables of processors and it is not known which one the system reads; the PC starts on one of these threads. Nothing was changed |
+| `no-cpu`, `other-cores`, `bad-table`, `many-tables`, `refused` | not all of these threads exist; another number of threads than at the installation; the table is damaged; the PC has several tables of processors and it is not known which one the system reads; the PC starts on one of these threads. Nothing was changed |
 | `stopped=` | the driver did not begin: `no-config` or `bad-config`, the settings are missing or unclear; `other-cpu`, they are for another processor; `trial-failed`, a trial could not switch its entry off |
 | `patched` | how many times the table was changed; more than 1 means that the firmware wrote it anew |
 | `threads` | how many threads the PC has, with the hidden ones |
