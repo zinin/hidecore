@@ -367,6 +367,22 @@ show_status() {
 		}'
 }
 
+# APIC ids of all enabled processors, in the order in which Linux numbers them: processor 0 (the boot processor) first, then the
+# remaining Enabled entries in the order of the ACPI table. Online-Capable-only entries do not get a CPU number at boot.
+cpu_order() {
+	boot=$(awk -F '[ \t]*:[ \t]*' '$1 == "processor" { p = $2 } $1 == "apicid" && p == 0 { print $2; exit }' "$CPUINFO")
+	table | awk -v boot="$boot" '
+		$2 % 2 {
+			if ($1 == boot && first == "") first = $1
+			else rest = (rest != "" ? rest " " : "") $1
+		}
+		END {
+			if (first != "" && rest != "") print first " " rest
+			else if (first != "") print first
+			else if (rest != "") print rest
+		}'
+}
+
 list_cores() {
 	cores | awk '
 		BEGIN { row = "%-6s %-10s %-10s %s\n"; printf row, "core", "CPUs", "APIC ids", "" }
@@ -377,7 +393,7 @@ list_cores() {
 	if grep -qs 0 /sys/devices/system/cpu/cpu[0-9]*/online; then
 		echo "Processors that are switched off in Linux are not in this list."
 		if [ "$(id -u)" = 0 ]; then
-			echo "APIC ids of all processors: $(table | awk '$2 { print $1 }' | xargs)"
+			echo "APIC ids of all processors, in the order of their CPU numbers: $(cpu_order)"
 		else
 			echo "Run it with sudo to see the APIC ids of all processors."
 		fi

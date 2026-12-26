@@ -504,6 +504,18 @@ run_checks() {
 	expect_eq "entries (File): trial" "$(entries trial | xargs)" "0001"
 	# shellcheck disable=SC2329 # restores empty stub for functions loaded from hidecore.sh
 	efibootmgr() { :; }
+
+	# 14. cpu_order(): boot processor first, then remaining Enabled entries in table order.
+	write_madt 0:1 2:1 4:1 6:1 1:1 3:1 5:1 7:1 0:0 0:0
+	write_cpuinfo 0:0:0:0
+	expect_eq "cpu_order: boot id 0" "$(cpu_order)" "0 2 4 6 1 3 5 7"
+
+	write_cpuinfo 0:0:0:4
+	expect_eq "cpu_order: boot id 4" "$(cpu_order)" "4 0 2 6 1 3 5 7"
+
+	write_madt 0:1 1:0 2:2 3:3 4:0 5:2
+	write_cpuinfo 0:0:0:0
+	expect_eq "cpu_order: skip flags 0 and 2" "$(cpu_order)" "0 3"
 }
 
 orig_path=$PATH

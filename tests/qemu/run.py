@@ -85,7 +85,8 @@ CASES = {
     "list of cores": case(boot("list", cpus=ALL, output=r"\| 0 +0,1 +0,1 .*\n\| 1 +2,3 +2,3\n")),
     "the broken core is switched off in Linux": case(
         boot("switched-off", cpus=ALL, smp="4,maxcpus=8,sockets=1,cores=4,threads=2",
-             output=r"\| 0 +0,1 +0,1 .*\n\| .*switched off.*\n\| .*: 0 1 2 3\n(.*\n)*"
+             output=r"\| 0 +0,1 +0,1 .*\n\| .*switched off.*\n"
+                    r"\| APIC ids of all processors, in the order of their CPU numbers: 0 1 2 3\n(.*\n)*"
                     r"\| Run it with sudo to see the APIC ids of all processors\.\n(.*\n)*"
                     r"\| hidecore: threads 2,3 are one core, name all of them\n(.*\n)*.*2,3 are visible"),
         boot(cpus=HIDDEN, status=r"load=hidden .*", smp="4,maxcpus=8,sockets=1,cores=4,threads=2")),

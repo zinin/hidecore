@@ -60,6 +60,8 @@ hidecore cannot help if the PC crashes before the operating system starts, or if
    1      1,9        2,3
    2      2,10       4,5
    ```
+   If Linux runs with `maxcpus=1`, use `sudo ./hidecore.sh list`: it also prints the APIC ids of all processors in the order of
+   their CPU numbers. The first one belongs to CPU 0, the third one to CPU 2.
 
 No traces at all? Hide the cores one after another. With eight cores that takes seven attempts at most.
 
