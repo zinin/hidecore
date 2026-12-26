@@ -14,6 +14,7 @@ set -eu
 LABEL='hidecore: hide broken CPU cores'
 DIR=EFI/hidecore
 VARS=/sys/firmware/efi/efivars
+# Every file in efivarfs begins with four bytes of attributes.
 STATUS=$VARS/HideCoreStatus-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
 TRIAL=$VARS/HideCoreTrial-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
 SECURE_BOOT=$VARS/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
@@ -30,7 +31,12 @@ usage() {
 
 # The device mounted in directory $1, if it has a FAT file system.
 fat_device() {
-	awk -v dir="$1" '$2 == dir && $3 == "vfat" { print $1 }' /proc/mounts
+	HIDECORE_DIR=$1 awk '
+		{
+			gsub(/\\040/, " ", $2)
+			if ($2 == ENVIRON["HIDECORE_DIR"]) dev = ($3 == "vfat" ? $1 : "")
+		}
+		END { if (dev) print dev }' /proc/mounts
 }
 
 find_esp() {
@@ -62,22 +68,28 @@ cores() {
 		END { for (i = 1; i <= n; i++) print order[i], cpus[order[i]], ids[order[i]] }' /proc/cpuinfo
 }
 
-# A line per thread in the ACPI table of processors, hidden ones too: its APIC id, then 1 if it is marked as present.
+# A line per thread in the ACPI table of processors, hidden ones too: its APIC id, then its flag bits (0 absent or hidden,
+# 1 or 3 enabled, 2 online-capable).
 table() {
 	od -An -v -tu1 /sys/firmware/acpi/tables/APIC | awk '
 		{ for (i = 1; i <= NF; i++) b[n++] = $i }
 		END {
-			for (o = 44; o + 1 < n && b[o + 1] > 1; o += b[o + 1])
-				if (b[o] == 0) print b[o + 3], b[o + 4] % 2
-				else if (b[o] == 9) print b[o + 4] + 256 * (b[o + 5] + 256 * (b[o + 6] + 256 * b[o + 7])), b[o + 8] % 2
+			for (o = 44; o + 1 < n && b[o + 1] > 1; o += b[o + 1]) {
+				if (b[o] == 0 && b[o + 3] != 255)
+					print b[o + 3], b[o + 4] % 4
+				else if (b[o] == 9) {
+					id = b[o + 4] + 256 * (b[o + 5] + 256 * (b[o + 6] + 256 * b[o + 7]))
+					if (id != 4294967295) print id, b[o + 8] % 4
+				}
+			}
 		}'
 }
 
-# How many threads this PC has. If the driver ran during this start, it counted them before it hid any. Otherwise nobody has
-# hidden any, except perhaps the threads $1.
+# How many threads this PC has. If the driver hid anything during this start, it counted them before it hid any. Otherwise
+# nobody has hidden any, except perhaps the threads $1.
 threads() {
-	n=$(cat "$TRIAL" "$STATUS" 2>/dev/null | tr '\0' ' ' | sed -n 's/.* threads=\([1-9][0-9]*\) .*/\1/p' | head -n 1)
-	[ -n "$n" ] || n=$(table | awk -v ids=",$1," '$2 || index(ids, "," $1 ",") { n++ } END { print n }')
+	n=$(cat "$TRIAL" "$STATUS" 2>/dev/null | tr '\0' ' ' | sed -n '/=hidden/s/.* threads=\([1-9][0-9]*\) .*/\1/p' | head -n 1)
+	[ -n "$n" ] || n=$(table | awk -v ids=",$1," '$2 % 2 || index(ids, "," $1 ",") { n++ } END { print n }')
 	echo "$n"
 }
 
@@ -100,7 +112,9 @@ settings() {
 }
 
 setting() {
-	sed -n "s/^$1=//p" "$(settings)" 2>/dev/null | tr -d '\r'
+	f=$(settings)
+	[ -f "$f" ] || return 0
+	tr -d '\r' <"$f" | sed -n "/^[[:blank:]]*$1[[:blank:]]*=/ { s///; s/^[[:blank:]]*//; s/[[:blank:]]*$//; p; }"
 }
 
 # How many of the APIC ids $1 are in the list $2.
@@ -115,6 +129,8 @@ count() {
 check_ids() {
 	case $ids in '' | *[!0-9,]* | ,* | *, | *,,*) die "APIC ids are numbers with commas between them, for example 2,3" ;; esac
 	total=$(count "$ids" "$ids")
+	# CONFIG_MAX_IDS in src/config.h
+	[ "$total" -le 64 ] || die "too many APIC ids: at most 64 can be hidden"
 	[ "$(count "$ids" "$(table | cut -d ' ' -f 1 | tr '\n' ',')")" = "$total" ] ||
 		die "not all of these APIC ids exist on this PC: $ids; see: hidecore.sh list"
 	first=1
@@ -149,7 +165,7 @@ install_driver() {
 		die "Secure Boot is on: the firmware will not start an unsigned driver"
 	fi
 	if [ -z "$ids" ]; then
-		ids=$(setting apic)
+		ids=$(setting apic | sed 's/[[:blank:]]*,[[:blank:]]*/,/g')
 		[ -n "$ids" ] || die "name the APIC ids to hide, for example 2,3; see: hidecore.sh list"
 		[ "$(setting cpu)/$(setting threads)" = "$(cpu_name)/$(threads "$ids")" ] ||
 			die "APIC ids $ids were chosen for another processor or another number of threads: name the ids"
@@ -163,6 +179,7 @@ install_driver() {
 	name=hidecore
 	[ -z "$once" ] || name=trial
 	mkdir -p "$esp/$DIR"
+	trap 'rm -f "$esp/$DIR/new.efi" "$esp/$DIR/new.cfg"; rmdir "$esp/$DIR" 2>/dev/null || true' EXIT
 	cp "$driver" "$esp/$DIR/new.efi"
 	{
 		echo '# What hidecore hides from the operating system. "hidecore.sh install" writes this file.'
@@ -186,7 +203,14 @@ install_driver() {
 	fi
 	new=$(entries $name | grep -vxF "$old" || true)
 	order=$(efibootmgr --driver | sed -n 's/^DriverOrder: //p')
-	case ",$order," in *",${new:-none},"*) ;; *) die "the firmware did not accept the new entry: $out" ;; esac
+	case ",$order," in
+	*",${new:-none},"*) ;;
+	*)
+		# shellcheck disable=SC2086 # a list of numbers
+		delete_entries $new 2>/dev/null || true
+		die "the firmware did not accept the new entry: $out"
+		;;
+	esac
 	# shellcheck disable=SC2086 # a list of numbers
 	delete_entries $old
 	[ -n "$once" ] || end_trial
@@ -202,7 +226,7 @@ remove_driver() {
 	end_trial
 	# shellcheck disable=SC2046 # a list of numbers
 	delete_entries $(entries hidecore)
-	rm -f "$esp/$DIR/hidecore.efi" "$esp/$DIR/hidecore.cfg"
+	rm -f "$esp/$DIR/hidecore.efi" "$esp/$DIR/hidecore.cfg" "$esp/$DIR/new.efi" "$esp/$DIR/new.cfg"
 	rmdir "$esp/$DIR" 2>/dev/null || true
 	if [ -e /etc/grub.d/05_hidecore ]; then
 		echo "Now delete /etc/grub.d/05_hidecore too and update the GRUB menu."
@@ -222,20 +246,33 @@ show_status() {
 	show "What the driver did during this start:" "$(tail -c +5 "$STATUS" 2>/dev/null)"
 	if [ -f "$esp/$DIR/trial.cfg" ]; then
 		show "Settings of the trial:" "$(grep -v '^#' "$esp/$DIR/trial.cfg")"
+	fi
+	if [ -f "$esp/$DIR/trial.cfg" ] || [ -f "$TRIAL" ]; then
 		show "What the trial did during this start:" "$(tail -c +5 "$TRIAL" 2>/dev/null)"
 		if trial_ran; then echo "This start was the trial."; else echo "The trial has not worked during this start."; fi
 	fi
 	echo "Linux runs on $(grep -c '^processor' /proc/cpuinfo) threads."
-	ids=$(setting apic)
+	ids=$(setting apic | sed 's/[[:blank:]]*,[[:blank:]]*/,/g')
 	[ -n "$ids" ] || return 0
-	present=$(table | sed -n 's/ 1$//p' | tr '\n' ',')
-	if [ -z "$present" ]; then
+	t=$(table)
+	if [ -z "$t" ]; then
 		echo "The ACPI table of processors cannot be read."
-	elif [ "$(count "$ids" "$present")" = 0 ]; then
-		echo "Threads with APIC ids $ids are hidden."
-	else
-		echo "Threads with APIC ids $ids are visible."
+		return 0
 	fi
+	printf '%s\n' "$t" | awk -v ids="$ids" '
+		{ if ($2 || !($1 in seen)) seen[$1] = $2 }
+		END {
+			n = split(ids, a, ",")
+			for (i = 1; i <= n; i++) {
+				id = a[i]
+				if (!(id in seen)) absent = (absent != "" ? absent "," : "") id
+				else if (seen[id]) visible = (visible != "" ? visible "," : "") id
+				else hidden = (hidden != "" ? hidden "," : "") id
+			}
+			if (hidden != "") print "Threads with APIC ids " hidden " are hidden."
+			if (visible != "") print "Threads with APIC ids " visible " are visible."
+			if (absent != "") print "There are no threads with APIC ids " absent " in the ACPI table of processors."
+		}'
 }
 
 list_cores() {
@@ -247,7 +284,11 @@ list_cores() {
 	fi
 	if grep -qs 0 /sys/devices/system/cpu/cpu[0-9]*/online; then
 		echo "Processors that are switched off in Linux are not in this list."
-		[ "$(id -u)" != 0 ] || echo "APIC ids of all processors: $(table | cut -d ' ' -f 1 | xargs)"
+		if [ "$(id -u)" = 0 ]; then
+			echo "APIC ids of all processors: $(table | awk '$2 { print $1 }' | xargs)"
+		else
+			echo "Run it with sudo to see the APIC ids of all processors."
+		fi
 	fi
 }
 
@@ -258,8 +299,8 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	--once) once=1 ;;
 	--esp)
-		[ $# -gt 1 ] || usage
-		esp=${2%/}
+		[ $# -gt 1 ] && [ -n "$2" ] || usage
+		esp=$(readlink -f -- "$2") || esp=$2
 		shift
 		;;
 	-*) usage ;;

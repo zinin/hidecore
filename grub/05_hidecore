@@ -6,6 +6,7 @@
 #
 # It sets two variables for the rest of the menu:
 #   hidecore   hidden: the threads are hidden; visible: they are not; other: this is another computer, nothing was done
+#              (skipped if the computer's name is unknown; the driver itself checks the processor and the number of threads)
 #   safe_idle  "idle=poll" if the threads are visible, otherwise empty. With idle=poll the processor never goes idle, which
 #              keeps a core alive that fails on leaving idle. To pass it to Linux, write in /etc/default/grub:
 #              GRUB_CMDLINE_LINUX='${safe_idle}'
@@ -14,7 +15,6 @@ set -e
 # shellcheck source=/dev/null
 . "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
 
-product=${HIDECORE_PRODUCT:-$(cat /sys/class/dmi/id/product_name)}
 uuid=${HIDECORE_ESP_UUID:-}
 if [ -z "$uuid" ]; then
 	for esp in /boot/efi /efi /boot; do
@@ -30,18 +30,26 @@ if [ -z "$uuid" ]; then
 	exit 0
 fi
 
+product=${HIDECORE_PRODUCT-$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)}
 cat <<END
 set hidecore=visible
 set safe_idle=
+END
+if [ -n "$product" ]; then
+	cat <<END
 insmod smbios
 if smbios --type 1 --get-string 5 --set hc_product; then
-	if [ "\$hc_product" != '$(echo "$product" | grub_quote)' ]; then
+	if [ "\$hc_product" != '$(printf '%s\n' "$product" | grub_quote)' ]; then
 		set hidecore=other
 	fi
 fi
+END
+fi
+cat <<END
 if [ "\$hidecore" = visible ]; then
 	set safe_idle="idle=poll"
 	insmod part_gpt
+	insmod part_msdos
 	insmod fat
 	insmod chain
 	set hc_root="\$root"

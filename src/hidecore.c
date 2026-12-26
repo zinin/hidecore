@@ -46,6 +46,7 @@ static const char *const outcome_name[] = {
 
 static CHAR16 config_path[] = L"\\EFI\\hidecore\\hidecore.cfg";
 static CHAR16 trial_path[] = L"\\EFI\\hidecore\\trial.cfg";
+static const CHAR16 trial_file[] = L"trial.efi";
 static const char option_once[] = "hidecore-once"; /* a trial: hidecore.sh puts this at the end of the entry, without a zero */
 static const CHAR16 option_now[] = L"now";         /* passed by GRUB, with the zero */
 
@@ -62,6 +63,7 @@ static EFI_EVENT after_ready;
 static struct config config;
 static UINT32 boot_id;
 static unsigned int last[PHASES] = {NOT_RUN, NOT_RUN, NOT_RUN};
+static unsigned int last_outcome = NOT_RUN;
 static char trace[TRACE_STEPS * STEP_LENGTH + 1];
 static unsigned int steps;
 static UINT32 patched;
@@ -78,6 +80,15 @@ static UINT32 get32(const UINT8 *p)
 static UINT64 get64(const UINT8 *p)
 {
 	return get32(p) | (UINT64)get32(p + 4) << 32;
+}
+
+static UINT8 sum(const UINT8 *t, UINT32 len)
+{
+	UINT8 s = 0;
+
+	while (len--)
+		s = (UINT8)(s + *t++);
+	return s;
 }
 
 static BOOLEAN same(const void *a, const void *b, UINTN len)
@@ -156,13 +167,16 @@ static unsigned int hide(void)
 	for (UINTN i = 0; i < st->NumberOfTableEntries; i++)
 		if (same(&st->ConfigurationTable[i].VendorGuid, &acpi20_guid, sizeof(acpi20_guid)))
 			rsdp = st->ConfigurationTable[i].VendorTable;
-	if (!rsdp || !same(rsdp, "RSD PTR ", 8) || rsdp[15] < 2 || get32(rsdp + 20) < RSDP_LENGTH)
+	if (!rsdp || !same(rsdp, "RSD PTR ", 8) || rsdp[15] < 2 || sum(rsdp, 20))
+		return NO_ACPI;
+	len = get32(rsdp + 20);
+	if (len < RSDP_LENGTH || len > MAX_TABLE || sum(rsdp, len))
 		return NO_ACPI;
 	xsdt = (const UINT8 *)get64(rsdp + 24);
 	if (!xsdt || !same(xsdt, "XSDT", 4))
 		return NO_ACPI;
 	len = get32(xsdt + 4);
-	if (len < ACPI_HEADER || len > MAX_TABLE)
+	if (len < ACPI_HEADER || len > MAX_TABLE || sum(xsdt, len))
 		return NO_ACPI;
 
 	for (UINT32 o = ACPI_HEADER; o + 8 <= len; o += 8) {
@@ -174,7 +188,7 @@ static unsigned int hide(void)
 		out = madt_hide(t, MAX_TABLE, config.ids, config.n_ids, config.threads, boot_id, &seen);
 		if (out == MADT_HIDDEN)
 			patched++;
-		if (!threads)
+		if (seen)
 			threads = seen;
 	}
 	return out;
@@ -203,8 +217,8 @@ static char *put_number(char *to, UINT64 v, unsigned int base)
 
 /*
  * The line looks like "hidecore 2.0: load=no-madt ready=hidden image=already patched=1 threads=16 madt=0x92f58000". The steps
- * stand in the order of time; the same outcome of the same step is not written down again. If the driver could not begin, the
- * line is "hidecore 2.0: stopped=no-config" (or bad-config, other-cpu, trial-failed).
+ * stand in the order of time; a step is left out only if its outcome repeats both its own last one and the last one overall.
+ * If the driver could not begin, the line is "hidecore 2.0: stopped=no-config" (or bad-config, other-cpu, trial-failed).
  */
 static void report(const char *stopped)
 {
@@ -230,11 +244,11 @@ static void write_down(enum phase phase, unsigned int out)
 	static char *end = trace;
 
 	hidden = out == MADT_HIDDEN || out == MADT_ALREADY;
-	if (out == last[phase])
-		return;
-	last[phase] = out;
-	if (steps++ < TRACE_STEPS)
-		end = put(put(end, phase_name[phase]), outcome_name[out]);
+	if (out != last[phase] || out != last_outcome) {
+		last[phase] = last_outcome = out;
+		if (steps++ < TRACE_STEPS)
+			end = put(put(end, phase_name[phase]), outcome_name[out]);
+	}
 	report(NULL);
 }
 
@@ -301,6 +315,38 @@ static BOOLEAN options_end_with(const EFI_LOADED_IMAGE_PROTOCOL *self, const voi
 	       same((const UINT8 *)self->LoadOptions + self->LoadOptionsSize - size, options, size);
 }
 
+/* Some firmware drops LoadOptions or pads them, so also recognise a trial from its file path. */
+static BOOLEAN is_trial_path(EFI_DEVICE_PATH *path)
+{
+	const UINTN name_len = sizeof(trial_file) - sizeof(CHAR16);
+	const UINT8 *last_text = NULL;
+	UINTN last_len = 0;
+
+	if (!path)
+		return FALSE;
+	while (!IsDevicePathEnd(path)) {
+		UINTN len = (UINTN)DevicePathNodeLength(path);
+
+		if (len < sizeof(EFI_DEVICE_PATH))
+			break;
+		if (DevicePathType(path) == MEDIA_DEVICE_PATH && DevicePathSubType(path) == MEDIA_FILEPATH_DP) {
+			last_text = (const UINT8 *)path + sizeof(EFI_DEVICE_PATH);
+			last_len = len - sizeof(EFI_DEVICE_PATH);
+		}
+		path = NextDevicePathNode(path);
+	}
+	while (last_len >= sizeof(CHAR16) && !last_text[last_len - 2] && !last_text[last_len - 1])
+		last_len -= sizeof(CHAR16);
+	if (!last_text || last_len < name_len || !same(last_text + last_len - name_len, trial_file, name_len))
+		return FALSE;
+	if (last_len == name_len)
+		return TRUE;
+	if (last_len < name_len + sizeof(CHAR16))
+		return FALSE;
+	last_text += last_len - name_len - sizeof(CHAR16);
+	return same(last_text, L"\\", sizeof(CHAR16)) || same(last_text, L"/", sizeof(CHAR16));
+}
+
 /* The startup code of gnu-efi calls this, so the calling convention is the ordinary one and not EFIAPI. */
 EFI_STATUS _entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
 {
@@ -315,7 +361,7 @@ EFI_STATUS _entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
 	st = system_table;
 	if (EFI_ERROR(bs->HandleProtocol(image, &loaded_image_guid, (VOID **)&self)))
 		return EFI_UNSUPPORTED;
-	trial = options_end_with(self, option_once, sizeof(option_once) - 1);
+	trial = options_end_with(self, option_once, sizeof(option_once) - 1) || is_trial_path(self->FilePath);
 	now = options_end_with(self, option_now, sizeof(option_now));
 	if (trial) {
 		status_name = L"HideCoreTrial";

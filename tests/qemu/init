@@ -38,26 +38,61 @@ refuse() {
 		install 2 3
 		install --twice 2,3
 		install --esp /mnt 2,3
+		install $(seq -s , 65)
 		list 2,3
 	END
 	return 0
 }
 
 elsewhere() {
+	/hidecore.sh install --esp "" 2,3 && return 1
+	/hidecore.sh install --esp / 2,3 && return 1
 	umount /boot/efi
 	/hidecore.sh install 2,3 && return 1
-	mount -t vfat /dev/nvme0n1p1 /mnt && /hidecore.sh install --esp /mnt/ 2,3 && umount /mnt &&
+	mkdir -p "/mnt/efi part"
+	ln -s "/mnt/efi part" /mnt/link
+	mount -t vfat /dev/nvme0n1p1 "/mnt/efi part" &&
+		(cd /mnt && /hidecore.sh install --esp "efi part//" 2,3) &&
+		/hidecore.sh status --esp /mnt/link &&
+		umount "/mnt/efi part" &&
 		mount -t vfat /dev/nvme0n1p1 /boot/efi
+}
+
+full_esp() {
+	dd if=/dev/zero of=/boot/efi/pad bs=1024 count=8 2>/dev/null
+	dd if=/dev/zero of=/boot/efi/fill bs=1M 2>/dev/null || true
+	dd if=/dev/zero of=/boot/efi/fill2 bs=512 2>/dev/null || true
+	rm -f /boot/efi/pad
+	/hidecore.sh install 2,3 && return 1
+	rm -f /boot/efi/fill /boot/efi/fill2
+	[ ! -e $dir ] || return 1
+	mkdir -p $dir && touch $dir/new.efi && /hidecore.sh remove
+}
+
+no_order() {
+	mkdir -p /tmp/bin
+	cat <<-'END' >/tmp/bin/efibootmgr
+		#!/bin/sh
+		/usr/bin/efibootmgr "$@" || exit
+		case " $* " in *' --create '*) /usr/bin/efibootmgr -q -r -O ;; esac
+	END
+	chmod +x /tmp/bin/efibootmgr
+	PATH=/tmp/bin:$PATH /hidecore.sh install 2,3 && return 1
+	! efibootmgr --driver | grep -q '^Driver[0-9A-Fa-f]\{4\}'
 }
 
 do_step() {
 	case $1 in
 	check) ;;
 	refuse | elsewhere) "$1" ;;
-	switched-off) echo 0 | tee /sys/devices/system/cpu/cpu[23]/online && /hidecore.sh list && /hidecore.sh install 2,3 ;;
+	full-esp) full_esp ;;
+	no-order) no_order ;;
+	switched-off) echo 0 | tee /sys/devices/system/cpu/cpu[23]/online && /hidecore.sh list &&
+		unshare -U /hidecore.sh list && /hidecore.sh install 2,3 ;;
 	delete-driver) rm $dir/hidecore.efi ;;
 	delete-settings) rm $dir/hidecore.cfg ;;
 	damage-settings) echo 'hide everything' >>$dir/hidecore.cfg ;;
+	spaced-settings) sed -i 's/^apic=.*/ apic = 2, 3 /' $dir/hidecore.cfg && /hidecore.sh status && /hidecore.sh install ;;
 	hide-boot-core) sed -i 's/^apic=.*/apic=0,1/' $dir/hidecore.cfg ;;
 	forget) efibootmgr -q -r -b 0000 -B ;; # as a BIOS update does
 	sim-full-both) sim full && /hidecore.sh install --once 2,3 && efibootmgr -q -r -o 0000,0002,0001 ;;

@@ -77,16 +77,24 @@ CASES = {
         after="install"),
     "list of cores": case(boot("list", cpus=ALL, output=r"\| 0 +0,1 +0,1 .*\n\| 1 +2,3 +2,3\n")),
     "the broken core is switched off in Linux": case(
-        boot("switched-off", cpus=ALL,
-             output=r"\| 0 +0,1 +0,1 .*\n\| .*switched off.*\n\| .*: 0 1 2 3\n(.*\n)*.*2,3 are visible"),
-        boot(cpus=HIDDEN, status=r"load=hidden .*")),
+        boot("switched-off", cpus=ALL, smp="4,maxcpus=8,sockets=1,cores=4,threads=2",
+             output=r"\| 0 +0,1 +0,1 .*\n\| .*switched off.*\n\| .*: 0 1 2 3\n(.*\n)*"
+                    r"\| Run it with sudo to see the APIC ids of all processors\.\n(.*\n)*.*2,3 are visible"),
+        boot(cpus=HIDDEN, status=r"load=hidden .*", smp="4,maxcpus=8,sockets=1,cores=4,threads=2")),
     "APIC ids are not CPU numbers": case(
         boot("install 5", cpus={0, 1, 2, 4, 5, 6}, smp=GAPS, output=r"5 are visible"),
         boot("list", cpus={0, 1, 2, 4, 6}, smp=GAPS, output=r"\| 1/0 +3 +4\n\| 1/2 +4 +6\n\| .*has hidden")),
-    "commands that must be refused": case(boot("refuse", order="", files="")),
+    "commands that must be refused": case(boot("refuse", order="", files="", output=r"at most 64")),
     "EFI partition mounted elsewhere": case(
         boot("elsewhere", cpus=ALL, order="0000", files="hidecore.cfg hidecore.efi"),
         boot(cpus=HIDDEN, status=r"load=hidden .*")),
+    "full EFI partition": case(boot("full-esp", cpus=ALL, order="", files="")),
+    "firmware ignores DriverOrder": case(
+        boot("no-order", cpus=ALL, order="", output=r"did not accept the new entry")),
+    "blanks in the settings file": case(
+        boot("spaced-settings", cpus=HIDDEN, status=r"load=hidden .*", output=r"2,3 are hidden"),
+        boot(cpus=HIDDEN, status=r"load=hidden .*"),
+        after="install"),
 
     "trial: one start, then without the driver": case(
         boot("install --once 2,3", cpus=ALL, status="", order="0000", files="trial.cfg trial.efi"),
@@ -96,7 +104,9 @@ CASES = {
     "trial, then for good": case(
         boot("install --once 2,3", cpus=ALL, status="", order="0000"),
         boot("install", cpus=HIDDEN, status="", trial=r"load=hidden .*", active="", order="0001",
-             files="hidecore.cfg hidecore.efi", output=r"2,3 are hidden"),
+             files="hidecore.cfg hidecore.efi",
+             output=r"What the trial did during this start:\n\|   hidecore .*load=hidden .*\n"
+                    r"\| This start was the trial\.\n(.*\n)*.*2,3 are hidden"),
         boot(cpus=HIDDEN, status=r"load=hidden .*", active="0001")),
     "a trial does not touch the installed driver": case(
         boot("install --once", cpus=HIDDEN, order="0001,0000", files="hidecore.cfg hidecore.efi trial.cfg trial.efi"),
@@ -131,6 +141,10 @@ CASES = {
         boot("sim-full-both", cpus=ALL, order="0000,0002,0001"),
         boot("status", cpus=HIDDEN, status=r"load=hidden .*", trial="stopped=trial-failed",
              output=r"trial has not worked(.*\n)*.*2,3 are hidden")),
+    "trial when the firmware drops load options": case(
+        boot("sim-nooptions-once", cpus=ALL, order="0000,0001"),
+        boot(cpus=HIDDEN, status="", trial=r"load=hidden .*", active="0000"),
+        boot(cpus=ALL, status="", trial="")),
 
     # The driver must stand aside and must not disturb the boot.
     "no settings file": case(
@@ -151,7 +165,9 @@ CASES = {
         boot("fails: install", cpus=set(range(6)), smp="6,sockets=1,cores=3,threads=2",
              status=r"load=other-cores ready=other-cores image=other-cores patched=0 .*")),
     "only two threads": case(
-        boot(cpus={0, 1}, status=r"load=no-cpu ready=no-cpu image=no-cpu patched=0 .*", smp="2,sockets=1,cores=1,threads=2"),
+        boot("status", cpus={0, 1}, status=r"load=no-cpu ready=no-cpu image=no-cpu patched=0 .*",
+             smp="2,sockets=1,cores=1,threads=2",
+             output=r"There are no threads with APIC ids 2,3 in the ACPI table of processors\."),
         after="install"),
     "the settings name the core the PC starts on": case(
         boot("hide-boot-core", cpus=HIDDEN),
@@ -176,7 +192,26 @@ CASES = {
         boot(cpus=HIDDEN, status=r"load=hidden ready=already image=hidden( image=already)? patched=2 .*")),
     "firmware brings the core back, our driver is first": case(
         boot("sim-restore-last", cpus=ALL, order="0001,0000"),
-        boot(cpus=HIDDEN, status=r"load=hidden image=already ready=hidden patched=2 .*")),
+        boot(cpus=HIDDEN, status=r"load=hidden image=already ready=hidden image=already patched=2 .*")),
+    "damaged XSDT checksum before ReadyToBoot": case(
+        boot("sim-xsdt-first", cpus=ALL, order="0000,0001"),
+        boot(cpus=HIDDEN, status=r"load=no-acpi ready=hidden image=already patched=1 .*")),
+    "damaged RSDP checksum before ReadyToBoot": case(
+        boot("sim-pointer-first", cpus=ALL, order="0000,0001"),
+        boot(cpus=HIDDEN, status=r"load=no-acpi ready=hidden image=already patched=1 .*")),
+    "incomplete table before ReadyToBoot": case(
+        boot("sim-incomplete-first", cpus=ALL, order="0000,0001"),
+        boot("install", cpus=HIDDEN, status=r"load=other-cores ready=hidden image=already patched=1 threads=4 .*")),
+    "SMT switched off in the BIOS": case(
+        boot("sim-smt-first", cpus=ALL, order="0000,0001"),
+        boot("status", cpus={0, 2}, status=r"load=other-cores ready=other-cores image=other-cores patched=0 threads=3 .*",
+             output=r"Threads with APIC ids 3 are hidden\.\n\| Threads with APIC ids 2 are visible\."),
+        boot("install 2", cpus={0, 2}),
+        # install puts the new entry before fwsim in DriverOrder, so SMT is switched off after load and hidden on ReadyToBoot
+        boot(cpus={0}, status=r"load=other-cores image=other-cores ready=hidden image=already patched=1 threads=2 .*")),
+    "firmware brings the core back on every loaded file": case(
+        boot("sim-always-first", cpus=ALL, order="0000,0001"),
+        boot(cpus=HIDDEN, status=r"load=hidden ready=already image=hidden patched=4 .*", grub="hidden")),
 
     # The second line of defence, grub/05_hidecore.
     "GRUB: the firmware has started the driver": case(
@@ -255,6 +290,11 @@ def build_disk(kernel):
         subprocess.run([*([] if os.access(vmlinuz, os.R_OK) else ["sudo", "-n"]), "cat", vmlinuz], stdout=f, check=True)
     with open(OUT + "/hidecore.cfg", "wb") as f:
         f.write(sh(ROOT + "/grub/05_hidecore", env=dict(os.environ, HIDECORE_PRODUCT=PRODUCT, HIDECORE_ESP_UUID=ESP_ID)))
+    with open(OUT + "/hidecore-noname.cfg", "wb") as f:
+        out = sh(ROOT + "/grub/05_hidecore", env=dict(os.environ, HIDECORE_PRODUCT="", HIDECORE_ESP_UUID=ESP_ID))
+        if b"smbios" in out:
+            sys.exit("05_hidecore checks smbios even when the product name is unknown")
+        f.write(out)
     with open(OUT + "/grub.cfg", "w") as f:
         f.write("insmod part_gpt\ninsmod fat\nsearch --no-floppy --file --set=esp /vmlinuz\n"
                 "smbios --type 1 --get-string 6 --set hc_version\n"
@@ -264,10 +304,10 @@ def build_disk(kernel):
                 "set root=$esp\n"
                 "linux /vmlinuz console=ttyS0 quiet panic=5 acpi_force_table_verification hc.grub=$hidecore "
                 "hc.idle=$safe_idle\ninitrd /initrd.img\nboot\n")
-    for cfg in ("hidecore.cfg", "grub.cfg"):
+    for cfg in ("hidecore.cfg", "hidecore-noname.cfg", "grub.cfg"):
         sh("grub-script-check", f"{OUT}/{cfg}")
     sh("grub-mkstandalone", "-O", "x86_64-efi", "-o", OUT + "/grub.efi",
-       "--install-modules=normal configfile part_gpt fat linux chain search search_fs_file search_fs_uuid test smbios",
+       "--install-modules=normal configfile part_gpt part_msdos fat linux chain search search_fs_file search_fs_uuid test smbios",
        f"boot/grub/grub.cfg={OUT}/grub.cfg")
     esp, disk = OUT + "/esp.img", OUT + "/disk.img"
     for path, size in ((esp, 120 << 20), (disk, 124 << 20)):

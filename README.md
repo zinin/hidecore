@@ -16,6 +16,8 @@ It was made for a GMKtec NucBox M7 Ultra mini PC (Ryzen 7 PRO 6850U) that crashe
 | visible | 0 of 3 starts | 0 of 2 starts |
 | hidden | 4 of 4 | 7 of 7 |
 
+In seven of the eleven starts with the core hidden, GRUB had hidden it with a few commands; in the other four the driver did.
+
 How we found the broken core, and the surprises the BIOS had for the driver: **[the whole story](docs/story.md)**.
 
 > **State of the project.** The owner's PC runs version 1.1, which had its core numbers built in. Version 2.0, published here,
@@ -120,6 +122,9 @@ start Linux with it, add it to this line in `/etc/default/grub`, in single quote
 GRUB_CMDLINE_LINUX='${safe_idle}'
 ```
 
+The menu remembers the name of the PC, so that the driver is not started on another one. A BIOS update may change that name, so run
+`sudo update-grub` after it, too.
+
 ## If the PC does not start any more
 
 The firmware skips the driver if its file is missing. So take out the disk, connect it to another PC and delete the folder
@@ -146,8 +151,8 @@ of threads are the ones named there, the table and its checksum are correct, and
 Otherwise the PC starts as usual, with all cores.
 
 The table is not always there when the driver starts, and firmware may write it anew. So the driver checks it three times: when it
-starts, when the firmware is ready to boot, and when the firmware loads the next file. `hidecore.sh status` shows what happened, for
-example on the NucBox:
+starts, when the firmware is ready to boot, and when the firmware loads the next file. `hidecore.sh status` shows what happened.
+This line is from the NucBox, from version 1.1; version 2.0 adds `threads=`:
 
 ```
 hidecore 1.1: load=no-madt image=no-madt ready=hidden image=already patched=1 madt=0x92f58000
@@ -158,7 +163,7 @@ hidecore 1.1: load=no-madt image=no-madt ready=hidden image=already patched=1 ma
 | `load`, `ready`, `image` | when: the driver starts, the firmware is ready to boot, a file is loaded |
 | `now` | the driver was started by GRUB and not by the firmware |
 | `hidden`, `already` | the threads have been hidden at this step; were hidden before |
-| `no-acpi`, `no-madt` | the table is not there yet, the next step tries again |
+| `no-acpi`, `no-madt` | the table is not there yet, or the list of ACPI tables is damaged; the next step tries again |
 | `no-cpu`, `other-cores`, `bad-table`, `refused` | no such threads; another number of threads than at the installation; the table is damaged; the PC starts on one of these threads. Nothing was changed |
 | `stopped=` | the driver did not begin: `no-config` or `bad-config`, the settings are missing or unclear; `other-cpu`, they are for another processor; `trial-failed`, a trial could not switch its entry off |
 | `patched` | how many times the table was changed; more than 1 means that the firmware wrote it anew |
@@ -195,8 +200,9 @@ make vm-test   # the driver, the installer and GRUB in virtual machines with UEF
 ```
 
 `make lint` needs `shellcheck`, `make vm-test` needs
-`ovmf qemu-system-x86 qemu-utils mtools gdisk dosfstools busybox-static grub-efi-amd64-bin`. Among the cases are firmware that
-publishes the table late or writes it anew, damaged settings, a wrong processor, and firmware that has forgotten the driver.
+`ovmf qemu-system-x86 qemu-utils mtools gdisk dosfstools busybox-static grub-efi-amd64-bin grub-common cpio zstd`. Among the cases
+are firmware that publishes the table late or writes it anew, damaged settings, a wrong processor, and firmware that has forgotten
+the driver.
 
 ## Similar projects and reports
 
