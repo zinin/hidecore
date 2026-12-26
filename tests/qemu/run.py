@@ -138,6 +138,12 @@ CASES = {
         boot("install --once 2,3,4,5", cpus=EIGHT - {2, 3}, status=r"load=hidden .*", smp=FOUR_CORES),
         boot(cpus={0, 1, 6, 7}, status="", trial=r"load=hidden .*", grub="hidden", smp=FOUR_CORES),
         after="install with four cores"),
+    "firmware variable storage is full during install": case(
+        boot("full-vars", cpus=EIGHT - {2, 3}, status=r"load=hidden .* apic=2,3 .*", smp=FOUR_CORES,
+             before="0000", order="0000", files="hidecore.cfg hidecore.efi",
+             output=r"Could not prepare Driver variable: No space left on device"),
+        boot(cpus=EIGHT - {2, 3}, status=r"load=hidden .* apic=2,3 .*", smp=FOUR_CORES),
+        after="install with four cores"),
     "a trial leaves other drivers alone": case(
         boot("sim-late-once", cpus=ALL, order="0000,0001"),
         boot(cpus=HIDDEN, status="", trial=r"load=no-madt ready=hidden .*", before="0000,0001", active="0000")),

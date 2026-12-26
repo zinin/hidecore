@@ -81,12 +81,32 @@ no_order() {
 	! efibootmgr --driver | grep -q '^Driver[0-9A-Fa-f]\{4\}'
 }
 
+full_vars() {
+	mkdir -p /tmp/bin
+	cat <<-'END' >/tmp/bin/efibootmgr
+		#!/bin/sh
+		case " $* " in
+		*' --create '*)
+			echo "Could not prepare Driver variable: No space left on device" >&2
+			exit 1
+			;;
+		esac
+		exec /usr/bin/efibootmgr "$@"
+	END
+	chmod +x /tmp/bin/efibootmgr
+	PATH=/tmp/bin:$PATH /hidecore.sh install 4,5 && return 1
+	grep -qx 'apic=2,3' $dir/hidecore.cfg || return 1
+	PATH=/tmp/bin:$PATH /hidecore.sh install --once 4,5 && return 1
+	[ ! -e $dir/trial.efi ] && [ ! -e $dir/trial.cfg ]
+}
+
 do_step() {
 	case $1 in
 	check) ;;
 	refuse | elsewhere) "$1" ;;
 	full-esp) full_esp ;;
 	no-order) no_order ;;
+	full-vars) full_vars ;;
 	switched-off) echo 0 | tee /sys/devices/system/cpu/cpu[23]/online && /hidecore.sh list &&
 		unshare -U /hidecore.sh list && ! /hidecore.sh install 2 && /hidecore.sh install 2,3 ;;
 	delete-driver) rm $dir/hidecore.efi ;;

@@ -257,11 +257,9 @@ install_driver() {
 		echo "apic=$ids"
 	} >"$esp/$DIR/new.cfg"
 	sync
-	mv -f "$esp/$DIR/new.efi" "$esp/$DIR/$name.efi"
-	mv -f "$esp/$DIR/new.cfg" "$esp/$DIR/$name.cfg"
-	sync
 
-	# First the new entry, then away with the old ones: a full variable storage must not leave the PC without the driver.
+	# First the new entry, then the new files in place, then away with the old entries: whatever the firmware refuses, what was
+	# installed before goes on working. Two entries for the same file are harmless: the second copy of the driver leaves at once.
 	old=$(entries $name)
 	# The path must be complete, from the PCI bus on: some firmware does not expand the short form HD(...) for drivers.
 	set -- --driver --create --disk "$disk" --part "$num" --full-dev-path --loader "\\EFI\\hidecore\\$name.efi" --label "$LABEL"
@@ -280,6 +278,9 @@ install_driver() {
 		die "the firmware did not accept the new entry: $out"
 		;;
 	esac
+	mv -f "$esp/$DIR/new.efi" "$esp/$DIR/$name.efi"
+	mv -f "$esp/$DIR/new.cfg" "$esp/$DIR/$name.cfg"
+	sync
 	# shellcheck disable=SC2086 # a list of numbers
 	delete_entries $old
 	[ -n "$once" ] || end_trial
