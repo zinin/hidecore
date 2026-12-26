@@ -32,11 +32,12 @@ static int listed(uint32_t id, const uint32_t *ids, unsigned int n_ids)
 }
 
 enum madt_result madt_hide(uint8_t *table, size_t max, const uint32_t *ids, unsigned int n_ids, uint32_t count,
-			   uint32_t boot_id)
+			   uint32_t boot_id, uint32_t *seen)
 {
 	unsigned int found = 0, others = 0, visible = 0, boot_ok = 0;
 	size_t len, o;
 
+	*seen = 0;
 	if (max < MADT_ENTRIES || table[0] != 'A' || table[1] != 'P' || table[2] != 'I' || table[3] != 'C')
 		return MADT_BAD;
 	len = get32(table + 4);
@@ -76,9 +77,10 @@ enum madt_result madt_hide(uint8_t *table, size_t max, const uint32_t *ids, unsi
 		}
 		if (change)
 			break;
+		*seen = found + others;
 		if (!found)
 			return MADT_NO_CPU;
-		if (found + others != count)
+		if (*seen != count)
 			return MADT_OTHER;
 		if (!boot_ok)
 			return MADT_REFUSED;

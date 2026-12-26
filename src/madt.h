@@ -23,10 +23,11 @@ enum madt_result {
  * Clear the Enabled and Online Capable flags of the processors whose APIC ids are in ids, and fix the checksum.
  * max is how many bytes may be read at table; boot_id is the APIC id of the processor that runs the boot. count is how many
  * processors the PC must have, with the hidden ones. If the number is different, somebody has changed the BIOS settings,
- * switched SMT off for example, and the same ids may belong to other cores now.
+ * switched SMT off for example, and the same ids may belong to other cores now. seen gets the number that was found, 0 if the
+ * table is damaged.
  * The table changes either completely or not at all, and only after all of it has been checked.
  */
 enum madt_result madt_hide(uint8_t *table, size_t max, const uint32_t *ids, unsigned int n_ids, uint32_t count,
-			   uint32_t boot_id);
+			   uint32_t boot_id, uint32_t *seen);
 
 #endif

@@ -35,22 +35,25 @@ PRODUCT = "Test PC"
 ESP_ID = "1234-ABCD"
 SMP = "4,sockets=1,cores=2,threads=2"
 GAPS = "6,sockets=2,cores=3,threads=1"  # APIC ids 0, 1, 2, 4, 5, 6: the sixth processor is not number 5
+FOUR_CORES = "8,sockets=1,cores=4,threads=2"
 ALL = set(range(4))
 HIDDEN = ALL - {2, 3}
+EIGHT = set(range(8))
 
 
-def boot(step="check", *, cpus=None, status=None, before=None, active=None, order=None, files=None, output=None, grub=None,
-         idle="", **machine):
+def boot(step="check", *, cpus=None, status=None, trial="", before=None, active=None, order=None, files=None, output=None,
+         grub=None, idle="", **machine):
     """One start of the machine: the step to do inside and what must be visible there.
 
-    cpus is the set of APIC ids that Linux sees; status is what the driver reports, "" if it was not started; before and order
-    are DriverOrder before and after the step, active is the list of enabled Driver#### entries before it; files is what
-    lies in EFI/hidecore after the step; output is a part of the step's output. grub switches grub/05_hidecore on in the boot
-    menu, its value is the expected $hidecore, idle is the expected $safe_idle.
+    cpus is the set of APIC ids that Linux sees; status and trial are what the driver reports, "" if it was not started, or not
+    as a trial; before and order are DriverOrder before and after the step, active is the list of enabled Driver#### entries
+    before it; files is what lies in EFI/hidecore after the step; output is a part of the step's output. grub switches
+    grub/05_hidecore on in the boot menu, its value is the expected $hidecore, idle is the expected $safe_idle.
     """
-    return {"step": step, "cpus": cpus, "status": status, "output": output, "grub": grub, "machine": machine,
-            "same": {"boot_order": "same", "order_before": before, "active": active, "order_after": order, "files": files,
-                     "grub": grub, "idle": idle if grub else None}}
+    return {"step": step, "cpus": cpus, "says": {"status": status, "trial": trial}, "output": output, "grub": grub,
+            "machine": machine,
+            "same": {"boot_order": "same", "order_before": before, "active": active, "order_after": order,
+                     "files": files, "grub": grub, "idle": idle if grub else None}}
 
 
 def case(*boots, after=None):
@@ -64,7 +67,7 @@ CASES = {
              # AMI firmware needs the complete path, from PciRoot on
              output=r"Driver0000\* hidecore: .*\tPciRoot\((.*\n)*.*2,3 are visible")),
     "the driver works; install again with the same ids": case(
-        boot("install", cpus=HIDDEN, status=r"load=hidden ready=already image=already patched=1 madt=0x[0-9a-f]+",
+        boot("install", cpus=HIDDEN, status=r"load=hidden ready=already image=already patched=1 threads=4 madt=0x[0-9a-f]+",
              before="0000", order="0001", files="hidecore.cfg hidecore.efi", output=r"2,3 are hidden"),
         boot("status", cpus=HIDDEN, status=r"load=hidden .*", output=r"2,3 are hidden"),
         after="install"),
@@ -87,25 +90,47 @@ CASES = {
 
     "trial: one start, then without the driver": case(
         boot("install --once 2,3", cpus=ALL, status="", order="0000", files="trial.cfg trial.efi"),
-        boot(cpus=HIDDEN, status=r"load=hidden .* trial=off", before="0000", active=""),
-        boot(cpus=ALL, status="", before="0000", active="")),
+        boot("status", cpus=HIDDEN, status="", trial=r"load=hidden ready=already image=already patched=1 threads=4 .*",
+             before="0000", active="", output=r"This start was the trial\.\n(.*\n)*.*2,3 are hidden"),
+        boot("status", cpus=ALL, status="", before="0000", active="", output=r"trial has not worked(.*\n)*.*2,3 are visible")),
     "trial, then for good": case(
         boot("install --once 2,3", cpus=ALL, status="", order="0000"),
-        boot("install", cpus=HIDDEN, active="", order="0001", files="hidecore.cfg hidecore.efi", output=r"2,3 are hidden"),
-        boot(cpus=HIDDEN, status=r"load=hidden .* madt=0x[0-9a-f]+", active="0001")),
+        boot("install", cpus=HIDDEN, status="", trial=r"load=hidden .*", active="", order="0001",
+             files="hidecore.cfg hidecore.efi", output=r"2,3 are hidden"),
+        boot(cpus=HIDDEN, status=r"load=hidden .*", active="0001")),
     "a trial does not touch the installed driver": case(
         boot("install --once", cpus=HIDDEN, order="0001,0000", files="hidecore.cfg hidecore.efi trial.cfg trial.efi"),
         # the trial comes first, then the firmware loads the installed driver, and that is the step "image"
-        boot(cpus=HIDDEN, status=r"load=hidden image=already ready=already patched=1 .* trial=off", active="0000",
+        boot(cpus=HIDDEN, status="", trial=r"load=hidden image=already ready=already patched=1 .*", active="0000",
              grub="hidden"),
-        boot(cpus=HIDDEN, status=r"load=hidden .* madt=0x[0-9a-f]+", active="0000", grub="hidden"),
+        boot(cpus=HIDDEN, status=r"load=hidden .*", active="0000", grub="hidden"),
         after="install"),
+    "one core after another": case(  # while a core is hidden, the PC still has eight threads
+        boot("install --once 2,3", cpus=EIGHT, smp=FOUR_CORES),
+        boot("install --once 4,5", cpus=EIGHT - {2, 3}, status="", trial=r"load=hidden .*", smp=FOUR_CORES),
+        boot("install", cpus=EIGHT - {4, 5}, status="", trial=r"load=hidden .* threads=8 .*", smp=FOUR_CORES),
+        boot(cpus=EIGHT - {4, 5}, status=r"load=hidden .*", smp=FOUR_CORES)),
+    "install with four cores": case(boot("install 2,3", cpus=EIGHT, smp=FOUR_CORES)),
+    "a forgotten trial does not replace the installed settings": case(
+        boot("install --once 4,5", cpus=EIGHT - {2, 3}, status=r"load=hidden .*", smp=FOUR_CORES, output=r"2,3 are hidden"),
+        boot("status", cpus=EIGHT - {4, 5}, status="", trial=r"load=hidden .*", smp=FOUR_CORES, output=r"4,5 are hidden"),
+        boot("install", cpus=EIGHT - {2, 3}, status=r"load=hidden .*", smp=FOUR_CORES,
+             output=r"\| Settings:\n\| +cpu=.*\n\| +threads=8\n\| +apic=2,3\n"),
+        after="install with four cores"),
+    "GRUB: a trial with more cores than are installed": case(
+        boot("install --once 2,3,4,5", cpus=EIGHT - {2, 3}, status=r"load=hidden .*", smp=FOUR_CORES),
+        boot(cpus={0, 1, 6, 7}, status="", trial=r"load=hidden .*", grub="hidden", smp=FOUR_CORES),
+        after="install with four cores"),
     "a trial leaves other drivers alone": case(
         boot("sim-late-once", cpus=ALL, order="0000,0001"),
-        boot(cpus=HIDDEN, status=r"load=no-madt ready=hidden .* trial=off", before="0000,0001", active="0000")),
+        boot(cpus=HIDDEN, status="", trial=r"load=no-madt ready=hidden .*", before="0000,0001", active="0000")),
     "a trial that cannot switch itself off": case(
         boot("sim-full-once", cpus=ALL, order="0000,0001"),
-        boot(cpus=ALL, status="stopped=trial-failed", active="0000 0001")),
+        boot(cpus=ALL, status="", trial="stopped=trial-failed", active="0000 0001")),
+    "the trial fails, the installed driver works": case(
+        boot("sim-full-both", cpus=ALL, order="0000,0002,0001"),
+        boot("status", cpus=HIDDEN, status=r"load=hidden .*", trial="stopped=trial-failed",
+             output=r"trial has not worked(.*\n)*.*2,3 are hidden")),
 
     # The driver must stand aside and must not disturb the boot.
     "no settings file": case(
@@ -122,7 +147,7 @@ CASES = {
         after="install"),
     "another processor": case(boot("fails: install", cpus=ALL, status="stopped=other-cpu", cpu=OTHER_CPU), after="install"),
     "another number of cores": case(
-        boot("install 4,5", cpus=set(range(8)), smp="8,sockets=1,cores=4,threads=2"),
+        boot("install 4,5", cpus=EIGHT, smp=FOUR_CORES),
         boot("fails: install", cpus=set(range(6)), smp="6,sockets=1,cores=3,threads=2",
              status=r"load=other-cores ready=other-cores image=other-cores patched=0 .*")),
     "only two threads": case(
@@ -133,7 +158,7 @@ CASES = {
         boot(cpus=ALL, status=r"load=refused ready=refused image=refused patched=0 .*"),
         after="install"),
     "no ACPI": case(  # how many processors Linux finds then does not matter
-        boot(status=r"load=no-acpi ready=no-(acpi|madt) image=no-(acpi|madt) patched=0 madt=0x0", machine="q35,acpi=off"),
+        boot(status=r"load=no-acpi ready=no-(acpi|madt) image=no-(acpi|madt) patched=0 .*", machine="q35,acpi=off"),
         after="install"),
 
     # Inconvenient firmware (tests/qemu/fwsim.c). If it is earlier in DriverOrder, its ReadyToBoot handler runs after ours.
@@ -303,9 +328,9 @@ def problems(b, text):
             bad.append("wrong checksum of the table")
         if seen["acpi_warnings"]:
             bad.append(f"Linux complains about ACPI: {seen['acpi_warnings']}")
-    want = b["status"]
-    if want is not None and not re.fullmatch(r"hidecore [\w.-]+: " + want if want else "", seen["status"]):
-        bad.append(f"driver status: \"{seen['status']}\", expected \"{want}\"")
+    for key, want in b["says"].items():
+        if want is not None and not re.fullmatch(r"hidecore [\w.-]+: " + want if want else "", seen[key]):
+            bad.append(f"{key} of the driver: \"{seen[key]}\", expected \"{want}\"")
     for key, want in b["same"].items():
         if want is not None and seen[key] != want:
             bad.append(f"{key}: \"{seen[key]}\", expected \"{want}\"")
@@ -329,7 +354,7 @@ def run_case(name, parent, vm_slots, results):
         try:
             with vm_slots:
                 bad, seen = problems(b, power_on(work, n, b))
-            info = f"{seen['cpus']} processors; {seen['status'] or 'the driver was not started'}"
+            info = f"{seen['cpus']} processors; {seen['trial'] + seen['status'] or 'the driver was not started'}"
         except (RuntimeError, KeyError, ValueError) as e:
             bad, info = [f"{type(e).__name__}: {e}"], "failure"
         ok &= not bad

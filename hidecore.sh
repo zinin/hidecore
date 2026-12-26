@@ -15,6 +15,7 @@ LABEL='hidecore: hide broken CPU cores'
 DIR=EFI/hidecore
 VARS=/sys/firmware/efi/efivars
 STATUS=$VARS/HideCoreStatus-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
+TRIAL=$VARS/HideCoreTrial-a4bfba73-bf5e-454c-b243-cc53d1ff88ab
 SECURE_BOOT=$VARS/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c
 
 die() {
@@ -72,18 +73,30 @@ table() {
 		}'
 }
 
-# How many threads this PC has, with the threads $1, which may be hidden already.
+# How many threads this PC has. If the driver ran during this start, it counted them before it hid any. Otherwise nobody has
+# hidden any, except perhaps the threads $1.
 threads() {
-	table | awk -v ids=",$1," '$2 || index(ids, "," $1 ",") { n++ } END { print n }'
+	n=$(cat "$TRIAL" "$STATUS" 2>/dev/null | tr '\0' ' ' | sed -n 's/.* threads=\([1-9][0-9]*\) .*/\1/p' | head -n 1)
+	[ -n "$n" ] || n=$(table | awk -v ids=",$1," '$2 || index(ids, "," $1 ",") { n++ } END { print n }')
+	echo "$n"
 }
 
 cpu_name() {
 	sed -n 's/^model name[[:blank:]]*: //p' /proc/cpuinfo | head -n 1
 }
 
-# The settings in use: those of the trial, if there is one.
+# Did the driver work as a trial during this start?
+trial_ran() {
+	[ -f "$TRIAL" ] && ! grep -q stopped= "$TRIAL"
+}
+
+# The settings that count now: those of the trial if it ran during this start, or if nothing else is installed.
 settings() {
-	if [ -f "$esp/$DIR/trial.cfg" ]; then echo "$esp/$DIR/trial.cfg"; else echo "$esp/$DIR/hidecore.cfg"; fi
+	if [ -f "$esp/$DIR/trial.cfg" ] && { trial_ran || ! [ -f "$esp/$DIR/hidecore.cfg" ]; }; then
+		echo "$esp/$DIR/trial.cfg"
+	else
+		echo "$esp/$DIR/hidecore.cfg"
+	fi
 }
 
 setting() {
@@ -205,8 +218,13 @@ show() {
 show_status() {
 	show "Driver entries in the firmware, a star marks an active one:" "$(efibootmgr --driver | grep '^Driver[0-9A-Fa-f]\{4\}')"
 	show "Files in $esp/$DIR:" "$(ls "$esp/$DIR" 2>/dev/null)"
-	show "Settings:" "$(grep -v '^#' "$(settings)" 2>/dev/null)"
+	show "Settings:" "$(grep -v '^#' "$esp/$DIR/hidecore.cfg" 2>/dev/null)"
 	show "What the driver did during this start:" "$(tail -c +5 "$STATUS" 2>/dev/null)"
+	if [ -f "$esp/$DIR/trial.cfg" ]; then
+		show "Settings of the trial:" "$(grep -v '^#' "$esp/$DIR/trial.cfg")"
+		show "What the trial did during this start:" "$(tail -c +5 "$TRIAL" 2>/dev/null)"
+		if trial_ran; then echo "This start was the trial."; else echo "The trial has not worked during this start."; fi
+	fi
 	echo "Linux runs on $(grep -c '^processor' /proc/cpuinfo) threads."
 	ids=$(setting apic)
 	[ -n "$ids" ] || return 0
@@ -224,7 +242,7 @@ list_cores() {
 	cores | awk '
 		BEGIN { row = "%-6s %-10s %-10s %s\n"; printf row, "core", "CPUs", "APIC ids", "" }
 		{ printf row, $1, $2, $3, NR == 1 ? "the PC starts on this core, it cannot be hidden" : "" }' | sed 's/ *$//'
-	if grep -qs =hidden "$STATUS"; then
+	if grep -qs =hidden "$TRIAL" "$STATUS"; then
 		echo "Cores that hidecore has hidden are not in this list, see: hidecore.sh status"
 	fi
 	if grep -qs 0 /sys/devices/system/cpu/cpu[0-9]*/online; then

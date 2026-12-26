@@ -36,9 +36,11 @@ All four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecor
   sometimes after that event, sometimes before it. ReadyToBoot handlers run in no particular order, so ours sends a second event to
   the end of the queue.
 - **Several copies of the driver in one start are normal:** a trial, the installed one, the one from GRUB. The first copy that can work
-  marks itself with a protocol and stays. Later ones leave the status alone and do not stay.
-- **A trial has files of its own,** `trial.efi` and `trial.cfg`, and never replaces the installed ones: GRUB may start those. It must
-  not go on if it could not switch its entry off.
+  marks itself with a protocol and stays. Later ones do nothing, and GRUB's copy only passes on whether the threads are hidden.
+- **A trial has everything of its own:** `trial.efi`, `trial.cfg`, the variable `HideCoreTrial`. It never replaces the installed driver,
+  because GRUB may start that one, and it must not go on if it could not switch its entry off.
+- **While threads are hidden, the table does not show how many there are.** The driver counts them before it hides any and writes the
+  number into its status, and the installer takes it from there.
 - **The entry point is `efi_start` in `src/start.S`:** the startup code of gnu-efi loses RSI and RDI, which firmware expects back.
 - **The driver must not touch its options after `_entry` returns:** GRUB frees them.
 - **APIC ids, CPU numbers in Linux and processor numbers in Windows are three different things.** The driver and its settings know only

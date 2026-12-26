@@ -13,9 +13,10 @@
  * A boot loader can start the driver as well. With the option "now" the driver succeeds only if the threads are hidden.
  *
  * Several copies may be started one after another: a trial, the installed driver, the one from the boot loader. The first copy
- * that can do its work stays in memory, the others only look at the table and leave.
+ * that can do its work stays in memory, the others leave.
  *
- * The outcome can be read in the OS: the UEFI variable HideCoreStatus, which lives until the next reset.
+ * The outcome can be read in the OS: the UEFI variable HideCoreStatus, or HideCoreTrial if this was a trial. They live until
+ * the next reset.
  */
 #include <efi.h>
 
@@ -53,7 +54,7 @@ static EFI_GUID loaded_image_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 static EFI_GUID file_system_guid = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
 static EFI_GUID global_guid = EFI_GLOBAL_VARIABLE;
 static EFI_GUID ready_to_boot_guid = {0x7ce88fb3, 0x4bd7, 0x4679, {0x87, 0xa8, 0xa8, 0xd8, 0xde, 0xe5, 0x0d, 0x2b}};
-/* Our own GUID, a4bfba73-bf5e-454c-b243-cc53d1ff88ab: for the status variable and for the mark of the copy that stays. */
+/* Our own GUID, a4bfba73-bf5e-454c-b243-cc53d1ff88ab: for the status variables and for the mark of the copy that stays. */
 static EFI_GUID own_guid = {0xa4bfba73, 0xbf5e, 0x454c, {0xb2, 0x43, 0xcc, 0x53, 0xd1, 0xff, 0x88, 0xab}};
 
 static EFI_SYSTEM_TABLE *st;
@@ -64,8 +65,10 @@ static unsigned int last[PHASES] = {NOT_RUN, NOT_RUN, NOT_RUN};
 static char trace[TRACE_STEPS * STEP_LENGTH + 1];
 static unsigned int steps;
 static UINT32 patched;
+static UINT32 threads;
 static UINT64 madt_address;
-static BOOLEAN trial;
+static CHAR16 *status_name = L"HideCoreStatus";
+static BOOLEAN hidden; /* the last look at the table: is everything hidden? The copy that stays shows this to the others */
 
 static UINT32 get32(const UINT8 *p)
 {
@@ -148,7 +151,7 @@ static unsigned int hide(void)
 {
 	const UINT8 *rsdp = NULL, *xsdt;
 	unsigned int out = NO_MADT;
-	UINT32 len;
+	UINT32 len, seen;
 
 	for (UINTN i = 0; i < st->NumberOfTableEntries; i++)
 		if (same(&st->ConfigurationTable[i].VendorGuid, &acpi20_guid, sizeof(acpi20_guid)))
@@ -168,9 +171,11 @@ static unsigned int hide(void)
 		if (!t || !same(t, "APIC", 4))
 			continue;
 		madt_address = (UINT64)t;
-		out = madt_hide(t, MAX_TABLE, config.ids, config.n_ids, config.threads, boot_id);
+		out = madt_hide(t, MAX_TABLE, config.ids, config.n_ids, config.threads, boot_id, &seen);
 		if (out == MADT_HIDDEN)
 			patched++;
+		if (!threads)
+			threads = seen;
 	}
 	return out;
 }
@@ -197,9 +202,9 @@ static char *put_number(char *to, UINT64 v, unsigned int base)
 }
 
 /*
- * The line looks like "hidecore 2.0: load=no-madt ready=hidden image=already patched=1 madt=0x92f58000". The steps stand in
- * the order of time; the same outcome of the same step is not written down again. If the driver could not begin, the line is
- * "hidecore 2.0: stopped=no-config" (or bad-config, other-cpu, trial-failed).
+ * The line looks like "hidecore 2.0: load=no-madt ready=hidden image=already patched=1 threads=16 madt=0x92f58000". The steps
+ * stand in the order of time; the same outcome of the same step is not written down again. If the driver could not begin, the
+ * line is "hidecore 2.0: stopped=no-config" (or bad-config, other-cpu, trial-failed).
  */
 static void report(const char *stopped)
 {
@@ -211,12 +216,11 @@ static void report(const char *stopped)
 	} else {
 		p = put(p, trace);
 		p = put_number(put(p, " patched="), patched, 10);
+		p = put_number(put(p, " threads="), threads, 10);
 		p = put_number(put(p, " madt=0x"), madt_address, 16);
 	}
-	if (trial)
-		p = put(p, " trial=off");
 	*p++ = '\n';
-	st->RuntimeServices->SetVariable(L"HideCoreStatus", &own_guid,
+	st->RuntimeServices->SetVariable(status_name, &own_guid,
 					 EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS, (UINTN)(p - text),
 					 text);
 }
@@ -225,6 +229,7 @@ static void write_down(enum phase phase, unsigned int out)
 {
 	static char *end = trace;
 
+	hidden = out == MADT_HIDDEN || out == MADT_ALREADY;
 	if (out == last[phase])
 		return;
 	last[phase] = out;
@@ -296,58 +301,54 @@ static BOOLEAN options_end_with(const EFI_LOADED_IMAGE_PROTOCOL *self, const voi
 	       same((const UINT8 *)self->LoadOptions + self->LoadOptionsSize - size, options, size);
 }
 
-static BOOLEAN hidden(unsigned int out)
-{
-	return out == MADT_HIDDEN || out == MADT_ALREADY;
-}
-
 /* The startup code of gnu-efi calls this, so the calling convention is the ordinary one and not EFIAPI. */
 EFI_STATUS _entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
 {
 	EFI_BOOT_SERVICES *bs = system_table->BootServices;
 	EFI_LOADED_IMAGE_PROTOCOL *self;
 	EFI_EVENT ready, loaded;
-	BOOLEAN now, not_first;
+	const BOOLEAN *others_hidden;
 	const char *problem;
-	unsigned int out;
-	VOID *unused;
+	BOOLEAN trial, now;
+	VOID *registration;
 
 	st = system_table;
 	if (EFI_ERROR(bs->HandleProtocol(image, &loaded_image_guid, (VOID **)&self)))
 		return EFI_UNSUPPORTED;
 	trial = options_end_with(self, option_once, sizeof(option_once) - 1);
 	now = options_end_with(self, option_now, sizeof(option_now));
-	if (trial && !switch_off_trial()) {
-		trial = FALSE;
-		report("trial-failed");
-		return EFI_UNSUPPORTED;
+	if (trial) {
+		status_name = L"HideCoreTrial";
+		if (!switch_off_trial()) {
+			report("trial-failed");
+			return EFI_UNSUPPORTED;
+		}
 	}
 
-	not_first = !EFI_ERROR(bs->LocateProtocol(&own_guid, NULL, &unused));
-	if (not_first && !now)
-		return EFI_ALREADY_STARTED;
+	/* If another copy is on guard already, it has just looked at the table again: the firmware has loaded a file, this one. */
+	if (!EFI_ERROR(bs->LocateProtocol(&own_guid, NULL, (VOID **)&others_hidden))) {
+		if (!now)
+			return EFI_ALREADY_STARTED;
+		return *others_hidden ? EFI_SUCCESS : EFI_NOT_FOUND;
+	}
+
 	problem = read_config(self->DeviceHandle, trial ? trial_path : config_path);
 	if (problem) {
-		if (!not_first)
-			report(problem);
+		report(problem);
 		return EFI_UNSUPPORTED;
 	}
 	boot_id = this_cpu();
-	out = hide();
-	if (not_first)
-		return hidden(out) ? EFI_SUCCESS : EFI_NOT_FOUND;
-
 	if (now)
 		phase_name[AT_LOAD] = " now=";
-	write_down(AT_LOAD, out);
-	if (now && !hidden(out))
+	write_down(AT_LOAD, hide());
+	if (now && !hidden)
 		return EFI_NOT_FOUND;
 
 	/* From here on the driver stays in memory, so it must return success. */
-	bs->InstallProtocolInterface(&image, &own_guid, EFI_NATIVE_INTERFACE, NULL);
+	bs->InstallProtocolInterface(&image, &own_guid, EFI_NATIVE_INTERFACE, &hidden);
 	if (!EFI_ERROR(bs->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, on_after_ready, NULL, &after_ready)))
 		bs->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, on_ready, NULL, &ready_to_boot_guid, &ready);
 	if (!EFI_ERROR(bs->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, on_image, NULL, &loaded)))
-		bs->RegisterProtocolNotify(&loaded_image_guid, loaded, &unused);
+		bs->RegisterProtocolNotify(&loaded_image_guid, loaded, &registration);
 	return EFI_SUCCESS;
 }

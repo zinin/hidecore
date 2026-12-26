@@ -72,6 +72,15 @@ static uint8_t *copy(const uint8_t *t, size_t len)
 	return c;
 }
 
+/* How many processors the last call has seen. */
+static uint32_t seen;
+
+static enum madt_result hide(uint8_t *t, size_t len, const uint32_t *ids, unsigned int n, uint32_t count, uint32_t boot)
+{
+	seen = 12345;
+	return madt_hide(t, len, ids, n, count, boot, &seen);
+}
+
 /*
  * A real table: GMKtec NucBox M7 Ultra, BIOS 1.04. The expected bytes are the ones that let Windows and Linux start on
  * that PC on 26 December 2026.
@@ -82,7 +91,8 @@ static void test_real_table(const uint8_t *real, size_t len)
 	size_t i;
 
 	check(len == 0xe8 && t[9] == 0x07 && sum(t, len) == 0, "wrong sample table");
-	check(madt_hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN, "real table: core 1 not hidden");
+	check(hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN, "real table: core 1 not hidden");
+	check(seen == 16, "real table: %u processors seen, expected 16", seen);
 	for (i = 0; i < len; i++) {
 		uint8_t want = i == 9 ? 0x09 : i == 0x40 || i == 0x48 ? 0 : real[i];
 
@@ -92,7 +102,8 @@ static void test_real_table(const uint8_t *real, size_t len)
 
 	uint8_t *again = copy(t, len);
 
-	check(madt_hide(t, len, core1, 2, 16, 0) == MADT_ALREADY, "second call: expected ALREADY");
+	check(hide(t, len, core1, 2, 16, 0) == MADT_ALREADY, "second call: expected ALREADY");
+	check(seen == 16, "second call: %u processors seen, hidden ones must count", seen);
 	check(!memcmp(t, again, len), "the second call changed the table");
 	free(again);
 	free(t);
@@ -103,7 +114,7 @@ static void untouched(uint8_t *t, size_t len, const uint32_t *ids, unsigned int 
 		      const char *what)
 {
 	uint8_t *before = copy(t, len);
-	enum madt_result got = madt_hide(t, len, ids, n, 16, boot);
+	enum madt_result got = hide(t, len, ids, n, 16, boot);
 
 	check(got == want, "%s: got %d, expected %d", what, got, want);
 	check(!memcmp(t, before, len), "%s: the table has changed", what);
@@ -120,7 +131,9 @@ static void test_refusals(const uint8_t *real, size_t len)
 	untouched(t, len, all, ARRAY_SIZE(all), 0, MADT_REFUSED, "all processors");
 	untouched(t, len, core1, 2, 77, MADT_REFUSED, "the boot processor is not in the table");
 	untouched(t, len, absent, 2, 0, MADT_NO_CPU, "no such processors");
+	check(seen == 16, "no such processors: %u seen", seen);
 	untouched(t, len - 1, core1, 2, 0, MADT_BAD, "the table is longer than the memory");
+	check(seen == 0, "damaged table: %u processors seen", seen);
 	untouched(t, 43, core1, 2, 0, MADT_BAD, "shorter than the header");
 	untouched(t, 4, core1, 2, 0, MADT_BAD, "only the signature");
 	untouched(t, 0, core1, 2, 0, MADT_BAD, "empty");
@@ -173,7 +186,7 @@ static void test_variants(const uint8_t *real, size_t len)
 	/* The table has only one of the two threads. */
 	t[0x44 + 3] = 0x63;
 	fix_sum(t, len);
-	check(madt_hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN && !t[0x40] && t[0x48] == 1 && !sum(t, len), "one thread");
+	check(hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN && !t[0x40] && t[0x48] == 1 && !sum(t, len), "one thread");
 	free(t);
 
 	/* Online Capable (bit 1) goes too: otherwise the OS could start the processor later. */
@@ -181,14 +194,14 @@ static void test_variants(const uint8_t *real, size_t len)
 	t[0x40] = 3;
 	t[0x48] = 2;
 	fix_sum(t, len);
-	check(madt_hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN && !t[0x40] && !t[0x48] && !sum(t, len), "Online Capable");
+	check(hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN && !t[0x40] && !t[0x48] && !sum(t, len), "Online Capable");
 	free(t);
 
 	/* One of the two threads is hidden already: hide the other. */
 	t = copy(real, len);
 	t[0x40] = 0;
 	fix_sum(t, len);
-	check(madt_hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN && !t[0x40] && !t[0x48] && !sum(t, len), "half of a core");
+	check(hide(t, len, core1, 2, 16, 0) == MADT_HIDDEN && !t[0x40] && !t[0x48] && !sum(t, len), "half of a core");
 	free(t);
 
 	/* x2APIC entries (type 9). */
@@ -207,9 +220,9 @@ static void test_variants(const uint8_t *real, size_t len)
 		put32(e + 12, i + 1);
 	}
 	fix_sum(t, xlen);
-	check(madt_hide(t, xlen, core1, 2, 3, 1) == MADT_HIDDEN && t[44 + 8] == 1 && !t[60 + 8] && !t[76 + 8] && !sum(t, xlen),
+	check(hide(t, xlen, core1, 2, 3, 1) == MADT_HIDDEN && t[44 + 8] == 1 && !t[60 + 8] && !t[76 + 8] && !sum(t, xlen),
 	      "x2APIC entries");
-	check(madt_hide(t, xlen, core1, 2, 3, 1) == MADT_ALREADY, "x2APIC entries: second call");
+	check(hide(t, xlen, core1, 2, 3, 1) == MADT_ALREADY, "x2APIC entries: second call");
 	free(t);
 }
 
@@ -223,22 +236,24 @@ static void test_other_number(const uint8_t *real, size_t len)
 	uint8_t *t = copy(real, len);
 
 	for (size_t i = 0; i < ARRAY_SIZE(wrong); i++) {
-		check(madt_hide(t, len, core1, 2, wrong[i], 0) == MADT_OTHER, "expected %u processors: expected OTHER", wrong[i]);
+		check(hide(t, len, core1, 2, wrong[i], 0) == MADT_OTHER, "expected %u processors: expected OTHER", wrong[i]);
+		check(seen == 16, "expected %u processors: %u seen", wrong[i], seen);
 		check(!memcmp(t, real, len), "expected %u processors: the table has changed", wrong[i]);
 	}
 	for (size_t i = 8; i < 16; i++)
 		t[0x2c + 8 * i + 4] = i % 2 ? 2 : 0; /* absent, and "may be plugged in later" does not count either */
 	fix_sum(t, len);
 	untouched(t, len, core1, 2, 0, MADT_OTHER, "half of the processors are gone");
-	check(madt_hide(t, len, core1, 2, 8, 0) == MADT_HIDDEN, "eight processors, and eight are expected");
-	check(madt_hide(t, len, core1, 2, 8, 0) == MADT_ALREADY, "eight processors, hidden ones count too");
+	check(seen == 8, "half of the processors are gone: %u seen", seen);
+	check(hide(t, len, core1, 2, 8, 0) == MADT_HIDDEN, "eight processors, and eight are expected");
+	check(hide(t, len, core1, 2, 8, 0) == MADT_ALREADY, "eight processors, hidden ones count too");
 	free(t);
 }
 
 /* Random damage under a correct checksum: only the flags of processors 2 and 3 and the checksum may ever change. */
 static void test_fuzz(const uint8_t *real, size_t len, unsigned int rounds)
 {
-	unsigned int seen[6] = {0};
+	unsigned int results[6] = {0};
 
 	srand(1);
 	for (unsigned int r = 0; r < rounds; r++) {
@@ -252,8 +267,8 @@ static void test_fuzz(const uint8_t *real, size_t len, unsigned int rounds)
 		if (rand() % 8)
 			fix_sum(t, len);
 		before = copy(t, len);
-		got = madt_hide(t, len, core1, 2, 16, 0);
-		seen[got]++;
+		got = hide(t, len, core1, 2, 16, 0);
+		results[got]++;
 		if (got != MADT_HIDDEN) {
 			bad = !!memcmp(t, before, len);
 		} else {
@@ -286,10 +301,10 @@ static void test_fuzz(const uint8_t *real, size_t len, unsigned int rounds)
 		free(t);
 	}
 	passed += (int)rounds;
-	for (size_t i = 0; i < ARRAY_SIZE(seen); i++)
-		check(i == MADT_ALREADY || seen[i], "random damage never gave result %zu", i);
-	printf("random damage: hidden %u, already %u, no such cpu %u, another number %u, bad table %u, refused %u\n", seen[0], seen[1],
-	       seen[2], seen[3], seen[4], seen[5]);
+	for (size_t i = 0; i < ARRAY_SIZE(results); i++)
+		check(i == MADT_ALREADY || results[i], "random damage never gave result %zu", i);
+	printf("random damage: hidden %u, already %u, no such cpu %u, another number %u, bad table %u, refused %u\n", results[0],
+	       results[1], results[2], results[3], results[4], results[5]);
 }
 
 int main(int argc, char **argv)

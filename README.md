@@ -82,7 +82,7 @@ Fast Startup in Windows: it resumes a saved session, and that session remembers 
    ```bash
    sudo ./hidecore.sh install --once 2,3      # the APIC ids of your broken core
    sudo reboot
-   sudo ./hidecore.sh status                  # "Threads with APIC ids 2,3 are hidden."
+   sudo ./hidecore.sh status                  # "This start was the trial." "Threads with APIC ids 2,3 are hidden."
    ```
 3. Install it for good:
    ```bash
@@ -100,7 +100,8 @@ keeps the entry in its own memory, together with the full path to the disk.
 If you switch SMT or single cores on or off in the BIOS, the APIC ids may move to other cores. The driver notices that the number of
 threads is different and does nothing. Find the ids again with `hidecore.sh list` and install with them.
 
-A new version can be tried with `--once` too: the installed one stays in place. To remove the driver: `sudo ./hidecore.sh remove`.
+A new version or other ids can be tried with `--once` too: the installed driver and its settings stay in place. To remove the driver:
+`sudo ./hidecore.sh remove`.
 
 ### GRUB as the second line of defence
 
@@ -161,7 +162,7 @@ hidecore 1.1: load=no-madt image=no-madt ready=hidden image=already patched=1 ma
 | `no-cpu`, `other-cores`, `bad-table`, `refused` | no such threads; another number of threads than at the installation; the table is damaged; the PC starts on one of these threads. Nothing was changed |
 | `stopped=` | the driver did not begin: `no-config` or `bad-config`, the settings are missing or unclear; `other-cpu`, they are for another processor; `trial-failed`, a trial could not switch its entry off |
 | `patched` | how many times the table was changed; more than 1 means that the firmware wrote it anew |
-| `trial=off` | this was a trial, and the driver has switched its entry off |
+| `threads` | how many threads the PC has, with the hidden ones |
 
 The settings lie next to the driver, in `EFI/hidecore/hidecore.cfg`:
 
