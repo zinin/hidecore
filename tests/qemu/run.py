@@ -107,7 +107,9 @@ CASES = {
         boot("install --once 2,3", cpus=ALL, status="", order="0000", files="trial.cfg trial.efi"),
         boot("status", cpus=HIDDEN, status="", trial=r"load=hidden ready=already image=already patched=1 threads=4 .*",
              before="0000", active="", output=r"This start was the trial\.\n(.*\n)*.*2,3 are hidden"),
-        boot("status", cpus=ALL, status="", before="0000", active="", output=r"trial has not worked(.*\n)*.*2,3 are visible")),
+        boot("status", cpus=ALL, status="", before="0000", active="", output=r"trial has not worked(.*\n)*.*2,3 are visible"),
+        boot("fails: install", cpus=ALL, status="", before="0000", active="",
+             output=r"the trial has not hidden the threads 2,3 during this start; to install them for good all the same, name them")),
     "trial, then for good": case(
         boot("install --once 2,3", cpus=ALL, status="", order="0000"),
         boot("install", cpus=HIDDEN, status="", trial=r"load=hidden .*", active="", order="0001",

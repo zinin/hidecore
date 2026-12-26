@@ -90,6 +90,8 @@ Fast Startup in Windows: it resumes a saved session, and that session remembers 
    ```bash
    sudo ./hidecore.sh install                 # the same ids as last time
    ```
+   Run this during the start in which the trial has worked; in a later start the script asks for the ids again, because it can no
+   longer know how the trial ended.
 4. Restart several times without `idle=poll`, also after a night switched off. If the crashes are back, it is another core or
    not a core at all.
 

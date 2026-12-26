@@ -161,6 +161,43 @@ expect_refuse() {
 	esac
 }
 
+expect_last_ids() {
+	label=$1
+	# shellcheck disable=SC2034 # read by last_ids in hidecore.sh
+	once=$2
+	want=$3
+	checks=$((checks + 1))
+	if out=$( (last_ids) 2>&1 ); then
+		if [ "$out" != "$want" ]; then
+			failed=$((failed + 1))
+			echo "FAILED: $label ($impl): got '$out', expected '$want'"
+		fi
+		return 0
+	fi
+	failed=$((failed + 1))
+	echo "FAILED: $label ($impl): got error '$out', expected '$want'"
+}
+
+expect_last_ids_fail() {
+	label=$1
+	# shellcheck disable=SC2034 # read by last_ids in hidecore.sh
+	once=$2
+	want=$3
+	checks=$((checks + 1))
+	if out=$( (last_ids) 2>&1 ); then
+		failed=$((failed + 1))
+		echo "FAILED: $label ($impl): got '$out', expected refusal containing '$want'"
+		return 0
+	fi
+	case $out in
+	*"$want"*) ;;
+	*)
+		failed=$((failed + 1))
+		echo "FAILED: $label ($impl): got '$out', expected containing '$want'"
+		;;
+	esac
+}
+
 run_checks() {
 	rm -rf "$esp" "$STATUS" "$TRIAL" "$MADT" "${MADT}1" "${MADT}2" "$CPUINFO" "$MOUNTS" "$SMT"
 	mkdir -p "$cfg_dir"
@@ -388,6 +425,53 @@ run_checks() {
 	out=$(show_status)
 	expect_has "many tables: status" "$out" "several ACPI tables of processors"
 	rm -f "${MADT}1" "${MADT}2"
+
+	# 12. trial_ran() and last_ids().
+	write_madt 0:1 1:1 2:0 3:0 4:1 5:1 6:1 7:1
+	write_cpuinfo 0:0:0:0 1:0:0:1 2:0:2:4 3:0:2:5 4:0:3:6 5:0:3:7
+	rm -f "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg" "$STATUS" "$TRIAL"
+
+	printf 'cpu=Test CPU\nthreads=8\napic=2,3\n' >"$cfg_dir/trial.cfg"
+	write_var "$TRIAL" "hidecore 2.0: load=hidden ready=already image=already patched=1 threads=8 apic=2,3 madt=0x1000"
+	expect_eq "trial_ran: hidden" "$(trial_ran && echo yes || echo no)" "yes"
+	expect_last_ids "last_ids: trial worked" "" "2,3"
+
+	printf 'cpu=Test CPU\nthreads=8\n apic = 2, 3 \n' >"$cfg_dir/trial.cfg"
+	expect_last_ids "last_ids: trial worked with blanks" "" "2,3"
+
+	printf 'cpu=Test CPU\nthreads=8\napic=2,3\n' >"$cfg_dir/trial.cfg"
+	rm -f "$TRIAL"
+	expect_eq "trial_ran: missing" "$(trial_ran && echo yes || echo no)" "no"
+	expect_last_ids_fail "last_ids: trial only, no var" "" \
+		"the trial has not hidden the threads 2,3 during this start; to install them for good all the same, name them"
+	expect_last_ids "last_ids: trial only, no var, --once" "1" "2,3"
+
+	write_var "$TRIAL" "hidecore 2.0: stopped=trial-failed"
+	expect_eq "trial_ran: stopped" "$(trial_ran && echo yes || echo no)" "no"
+	expect_last_ids_fail "last_ids: trial failed" "" "the trial has not hidden the threads 2,3 during this start"
+
+	printf 'cpu=Test CPU\nthreads=8\napic=4,5\n' >"$cfg_dir/trial.cfg"
+	write_var "$TRIAL" "hidecore 2.0: load=hidden ready=already image=already patched=1 threads=8 apic=2,3 madt=0x1000"
+	expect_last_ids_fail "last_ids: trial hid other ids" "" "the trial has not hidden the threads 4,5 during this start"
+
+	write_madt 0:1 1:1 2:1 3:1 4:1 5:1 6:1 7:1
+	write_cpuinfo 0:0:0:0 1:0:0:1 2:0:1:2 3:0:1:3 4:0:2:4 5:0:2:5 6:0:3:6 7:0:3:7
+	printf 'cpu=Test CPU\nthreads=8\napic=2,3\n' >"$cfg_dir/hidecore.cfg"
+	printf 'cpu=Test CPU\nthreads=8\napic=4,5\n' >"$cfg_dir/trial.cfg"
+	rm -f "$TRIAL"
+	expect_last_ids "last_ids: both files, no trial var" "" "2,3"
+
+	write_madt 0:1 1:1 2:1 3:1 4:0 5:0 6:1 7:1
+	write_var "$TRIAL" "hidecore 2.0: load=hidden ready=already image=already patched=1 threads=8 apic=4,5 madt=0x1000"
+	expect_last_ids "last_ids: both files, trial hid 4,5" "" "4,5"
+
+	write_madt 0:1 1:1 2:1 3:1 4:1 5:1 6:1 7:1
+	write_var "$TRIAL" "hidecore 2.0: load=other-cores ready=other-cores image=other-cores patched=0 threads=6 apic=4,5 madt=0x1000"
+	expect_eq "trial_ran: refused" "$(trial_ran && echo yes || echo no)" "no"
+	expect_last_ids "last_ids: both files, trial refused" "" "2,3"
+
+	rm -f "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg" "$TRIAL"
+	expect_last_ids_fail "last_ids: no file" "" "name the APIC ids to hide"
 }
 
 orig_path=$PATH

@@ -3,8 +3,8 @@
 #
 #   hidecore.sh list                    cores of this PC: their CPU numbers in Linux and their APIC ids
 #   hidecore.sh install [--once] [IDS]  hide the threads with these APIC ids, for example 2,3; without IDS the same as last
-#                                       time; --once is a trial: the firmware starts the driver only one time, and a driver
-#                                       that is installed already stays as it is
+#                                       time, those of a trial only if it has just worked; --once is a trial: the firmware
+#                                       starts the driver only one time, and a driver that is installed already stays as it is
 #   hidecore.sh remove                  remove the driver
 #   hidecore.sh status                  what is installed and what the driver did during this start
 #
@@ -101,9 +101,9 @@ cpu_name() {
 	sed -n 's/^model name[[:blank:]]*: //p' "$CPUINFO" | head -n 1
 }
 
-# Did the driver work as a trial during this start?
+# Did the driver hide threads as a trial during this start?
 trial_ran() {
-	[ -f "$TRIAL" ] && ! grep -q stopped= "$TRIAL"
+	[ -f "$TRIAL" ] && grep -q =hidden "$TRIAL"
 }
 
 # The settings that count now: those of the trial if it ran during this start, or if nothing else is installed.
@@ -224,6 +224,24 @@ delete_entries() {
 	done
 }
 
+# The APIC ids from the last settings, for "install" without ids.
+last_ids() {
+	file=$(settings)
+	last=$(setting_in apic "$file" | sed 's/[[:blank:]]*,[[:blank:]]*/,/g')
+	[ -n "$last" ] || die "name the APIC ids to hide, for example 2,3; see: hidecore.sh list"
+	[ "$(setting_in cpu "$file")/$(setting_in threads "$file")" = "$(cpu_name)/$(threads "$last")" ] ||
+		die "APIC ids $last were chosen for another processor or another number of threads: name the ids"
+	if [ -z "${once:-}" ] && [ "$file" = "$esp/$DIR/trial.cfg" ]; then
+		tried=''
+		if trial_ran; then
+			tried=$(tr '\0' ' ' <"$TRIAL" | sed -n '/=hidden/s/.* apic=\([0-9,]*\).*/\1/p')
+		fi
+		[ "$tried" = "$last" ] ||
+			die "the trial has not hidden the threads $last during this start; to install them for good all the same, name them"
+	fi
+	echo "$last"
+}
+
 install_driver() {
 	here=$(dirname "$(readlink -f "$0")")
 	driver=$here/hidecore.efi
@@ -234,10 +252,7 @@ install_driver() {
 		die "Secure Boot is on: the firmware will not start an unsigned driver"
 	fi
 	if [ -z "$ids" ]; then
-		ids=$(setting apic | sed 's/[[:blank:]]*,[[:blank:]]*/,/g')
-		[ -n "$ids" ] || die "name the APIC ids to hide, for example 2,3; see: hidecore.sh list"
-		[ "$(setting cpu)/$(setting threads)" = "$(cpu_name)/$(threads "$ids")" ] ||
-			die "APIC ids $ids were chosen for another processor or another number of threads: name the ids"
+		ids=$(last_ids)
 	fi
 	check_ids
 
