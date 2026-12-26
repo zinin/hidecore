@@ -121,8 +121,10 @@ sudo update-grub
 ```
 
 GRUB then starts the driver itself if the firmware has not done so. This is also the way to go if your firmware does not start
-drivers from disks at all. If the core cannot be hidden, the menu gets the variable `safe_idle` with the value `idle=poll`. To
-start Linux with it, add it to this line in `/etc/default/grub`, in single quotes, and run `sudo update-grub` again:
+drivers from disks at all. In virtual machines it works with the GRUB of Ubuntu 24.04 and 26.04, Debian 13 and Fedora 43.
+
+If the core cannot be hidden, the menu gets the variable `safe_idle` with the value `idle=poll`. To start Linux with it, add it to
+this line in `/etc/default/grub`, in single quotes, and run `sudo update-grub` again:
 
 ```
 GRUB_CMDLINE_LINUX='${safe_idle}'
@@ -139,11 +141,13 @@ before the menu. Start it once by hand first:
 2. Restart, press `c` in the GRUB menu and type:
    ```
    search --file --set=root /EFI/hidecore/hidecore.efi
+   rmmod peimage
    chainloader /EFI/hidecore/hidecore.efi now
    boot
    ```
-   If the prompt comes back without an error, the core is hidden: press Esc and start the system. If the PC hangs, switch it off
-   and on: nobody starts the driver again.
+   The second command is for Debian and Ubuntu: their GRUB refuses drivers as long as this module is loaded. If yours answers "no
+   such module", just go on. If the prompt comes back after `boot` without an error, the core is hidden: press Esc and start the
+   system. If the PC hangs, switch it off and on: nobody starts the driver again.
 3. If `sudo ./hidecore.sh status` shows `now=hidden`, copy `05_hidecore` as described above.
 
 ## If the PC does not start any more
@@ -220,7 +224,7 @@ board, the BIOS version, and the output of `hidecore.sh status`.
 
 ```bash
 make lint      # shellcheck
-make test      # the settings file, the table (real, damaged, and 600 thousand random ones), and the decisions of the installer
+make test      # the settings file, the table (real, damaged, and 600 thousand random ones), the installer, the GRUB script
 make vm-test   # the driver, the installer and GRUB in virtual machines with UEFI firmware, a few minutes
 ```
 

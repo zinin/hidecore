@@ -25,6 +25,9 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 BUILD = os.path.join(ROOT, "build")
 OUT = os.path.join(BUILD, "qemu")
 OVMF = "/usr/share/OVMF"
+# The signed GRUB of Debian and Ubuntu always contains this module: its own loader of EFI files, which refuses drivers. The GRUB of
+# the test machines contains it too, if this distribution has it.
+PEIMAGE = os.path.exists("/usr/lib/grub/x86_64-efi/peimage.mod")
 ACCEL = os.environ.get("ACCEL", "tcg,thread=single")  # with several threads the Linux kernel crashes now and then
 JOBS = int(os.environ.get("JOBS", min(8, os.cpu_count() or 1)))
 BOOT_TIMEOUT = int(os.environ.get("BOOT_TIMEOUT", "60"))
@@ -39,20 +42,22 @@ FOUR_CORES = "8,sockets=1,cores=4,threads=2"
 ALL = set(range(4))
 HIDDEN = ALL - {2, 3}
 EIGHT = set(range(8))
+# Started by GRUB. With peimage it is GRUB that loads the kernel afterwards, so the driver does not see one more file (image=).
+NOW = r"now=hidden patched=1 .*" if PEIMAGE else r"now=hidden image=already patched=1 .*"
 
 
 def boot(step="check", *, cpus=None, status=None, trial="", before=None, active=None, order=None, files=None, output=None,
-         grub=None, idle="", manual=False, **machine):
+         grub=None, idle="", manual=False, bare=False, **machine):
     """One start of the machine: the step to do inside and what must be visible there.
 
     cpus is the set of APIC ids that Linux sees; status and trial are what the driver reports, "" if it was not started, or not
     as a trial; before and order are DriverOrder before and after the step, active is the list of enabled Driver#### entries
     before it; files is what lies in EFI/hidecore after the step; output is a part of the step's output. grub switches
-    grub/05_hidecore on in the boot menu, its value is the expected $hidecore, idle is the expected $safe_idle. manual runs
-    the three GRUB commands from README.md instead and expects GRUB to continue afterwards.
+    grub/05_hidecore on in the boot menu, its value is the expected $hidecore, idle is the expected $safe_idle; bare does it in a
+    GRUB without the module peimage. manual runs the GRUB commands from README.md instead and expects GRUB to continue afterwards.
     """
     return {"step": step, "cpus": cpus, "says": {"status": status, "trial": trial}, "output": output,
-            "menu": "manual" if manual else ("grub" if grub else "plain"), "machine": machine,
+            "menu": "manual" if manual else ("bare" if bare else "grub") if grub else "plain", "machine": machine,
             "same": {"boot_order": "same", "order_before": before, "active": active, "order_after": order,
                      "files": files, "grub": "manual" if manual else grub, "idle": idle if grub else None}}
 
@@ -229,7 +234,8 @@ CASES = {
         boot(cpus={0}, status=r"load=other-cores image=other-cores ready=hidden image=already patched=1 threads=2 .*")),
     "firmware brings the core back on every loaded file": case(
         boot("sim-always-first", cpus=ALL, order="0000,0001"),
-        boot(cpus=HIDDEN, status=r"load=hidden ready=already image=hidden patched=4 .*", grub="hidden")),
+        # the files are our driver itself, GRUB, the driver once more from GRUB, and the kernel if GRUB leaves it to the firmware
+        boot(cpus=HIDDEN, status=rf"load=hidden ready=already image=hidden patched={3 if PEIMAGE else 4} .*", grub="hidden")),
     "several tables of processors": case(
         boot("sim-twin-first", cpus=ALL, order="0000,0001"),
         boot("fails: install 2,3", cpus=ALL,
@@ -241,7 +247,8 @@ CASES = {
         boot(cpus=HIDDEN, status=r"load=hidden ready=already image=already patched=1 .*", grub="hidden"), after="install"),
     "GRUB: the firmware has forgotten the driver": case(
         boot("forget", cpus=HIDDEN, order=""),
-        boot(cpus=HIDDEN, status=r"now=hidden image=already patched=1 .*", before="", grub="hidden"),
+        boot(cpus=HIDDEN, status=NOW, before="", grub="hidden"),
+        boot(cpus=HIDDEN, status=r"now=hidden image=already patched=1 .*", before="", grub="hidden", bare=True),
         after="install"),
     "GRUB: the driver cannot hide the core": case(
         boot("forget", cpus=HIDDEN, order=""),
@@ -263,6 +270,7 @@ CASES = {
         after="install"),
     "GRUB: manual trial commands from README": case(
         boot("forget", cpus=HIDDEN, order=""),
+        # after these commands GRUB does without peimage, and the firmware loads the kernel
         boot(cpus=HIDDEN, status=r"now=hidden image=already patched=1 .*", before="", manual=True),
         after="install"),
 }
@@ -314,7 +322,7 @@ def build_initrd(kernel):
 def readme_grub_commands(path):
     with open(path) as f:
         text = f.read()
-    m = re.search(r"[ \t]*```\n([ \t]*search [^\n]*\n[ \t]*chainloader [^\n]*\n[ \t]*boot\n)[ \t]*```", text)
+    m = re.search(r"[ \t]*```\n([ \t]*search [^\n]*\n(?:[ \t]*rmmod [^\n]*\n)?[ \t]*chainloader [^\n]*\n[ \t]*boot\n)[ \t]*```", text)
     if not m:
         sys.exit(f"manual GRUB commands not found in {path}")
     return [line.strip() for line in m.group(1).splitlines()]
@@ -339,6 +347,10 @@ def build_disk(kernel):
         f.write("insmod part_gpt\ninsmod fat\nsearch --no-floppy --file --set=esp /vmlinuz\n"
                 "smbios --type 1 --get-string 6 --set hc_version\n"
                 "set root=mine\n"
+                'if [ "$hc_version" = bare ]; then\n'
+                f"    {'rmmod peimage' if PEIMAGE else 'true'}\n"
+                "    set hc_version=grub\n"
+                "fi\n"
                 'if [ "$hc_version" = grub ]; then\n'
                 "    source ($esp)/hidecore.cfg\n"
                 '    if [ "$root" != mine ]; then set hidecore="changed root"; fi\n'
@@ -351,9 +363,10 @@ def build_disk(kernel):
                 "hc.idle=$safe_idle\ninitrd /initrd.img\nboot\n")
     for cfg in ("hidecore.cfg", "hidecore-noname.cfg", "grub.cfg"):
         sh("grub-script-check", f"{OUT}/{cfg}")
-    sh("grub-mkstandalone", "-O", "x86_64-efi", "-o", OUT + "/grub.efi",
-       "--install-modules=normal configfile part_gpt part_msdos fat linux chain search search_fs_file search_fs_uuid test smbios",
-       f"boot/grub/grub.cfg={OUT}/grub.cfg")
+    peimage = " peimage" if PEIMAGE else ""
+    sh("grub-mkstandalone", "-O", "x86_64-efi", "-o", OUT + "/grub.efi", "--modules=part_gpt" + peimage,
+       "--install-modules=normal configfile part_gpt part_msdos fat linux chain search search_fs_file search_fs_uuid test smbios"
+       " true minicmd" + peimage, f"boot/grub/grub.cfg={OUT}/grub.cfg")
     esp, disk = OUT + "/esp.img", OUT + "/disk.img"
     for path, size in ((esp, 120 << 20), (disk, 124 << 20)):
         with open(path, "wb") as f:

@@ -30,6 +30,15 @@ if [ -z "$uuid" ]; then
 	exit 0
 fi
 
+# The signed GRUB of Debian and Ubuntu loads EFI files with a module of its own, which refuses drivers. Without this module the
+# firmware loads them. The module comes back afterwards, so that everything else starts as usual.
+unload='' reload=''
+if [ -f "${HIDECORE_GRUB_MODULES:-/usr/lib/grub/x86_64-efi}/peimage.mod" ]; then
+	unload='if rmmod peimage; then set hc_peimage=unloaded; fi'
+	# shellcheck disable=SC2016 # these variables belong to GRUB
+	reload='if [ "$hc_peimage" = unloaded -a -f "$prefix/x86_64-efi/peimage.mod" ]; then insmod peimage; fi'
+fi
+
 product=${HIDECORE_PRODUCT-$(cat /sys/class/dmi/id/product_name 2>/dev/null || true)}
 cat <<END
 set hidecore=visible
@@ -54,6 +63,7 @@ if [ "\$hidecore" = visible ]; then
 	insmod chain
 	set hc_root="\$root"
 	if search --no-floppy --fs-uuid --set=root $uuid; then
+		$unload
 		# With "now" the driver succeeds only if the threads are hidden.
 		if chainloader /EFI/hidecore/hidecore.efi now; then
 			if boot; then
@@ -61,6 +71,7 @@ if [ "\$hidecore" = visible ]; then
 				set safe_idle=
 			fi
 		fi
+		$reload
 	fi
 	set root="\$hc_root"
 fi

@@ -50,13 +50,14 @@ test: build/test_config build/test_madt build/test_entry build/hidecore.efi
 	build/test_madt
 	build/test_entry
 	tests/test_installer.sh
+	tests/test_grub.sh
 
 # The driver, the installer and the GRUB script in virtual machines with UEFI firmware. README.md lists the packages.
 vm-test: build/hidecore.efi build/fwsim.efi
 	tests/qemu/run.py
 
 lint:
-	shellcheck hidecore.sh grub/05_hidecore tests/test_installer.sh
+	shellcheck hidecore.sh grub/05_hidecore tests/test_installer.sh tests/test_grub.sh
 	shellcheck -s sh -e SC2013 tests/qemu/init
 	python3 -m py_compile tests/qemu/run.py
 

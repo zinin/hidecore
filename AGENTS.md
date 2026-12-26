@@ -22,7 +22,7 @@ its status line means: read it before any change.
 |---|---|
 | `make` | builds `build/hidecore.efi` |
 | `make lint` | shellcheck and the syntax of the test script |
-| `make test` | the table, the settings file, the entry point and the decisions of the installer, seconds |
+| `make test` | the table, the settings file, the entry point, the decisions of the installer and the GRUB script, seconds |
 | `make vm-test` | everything in QEMU with OVMF, a few minutes; `JOBS=12` runs more machines at once |
 | `tests/qemu/run.py GRUB` | only the cases with this word in the name |
 
@@ -41,6 +41,9 @@ All four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecor
   threads are hidden.
 - **A trial has everything of its own:** `trial.efi`, `trial.cfg`, the variable `HideCoreTrial`. It never replaces the installed driver,
   because GRUB may start that one, and it must not go on if it could not switch its entry off.
+- **The signed GRUB of Debian and Ubuntu refuses drivers** since version 2.12. It loads EFI files itself, with its module `peimage`,
+  which takes only applications. Hence `rmmod peimage` before `chainloader`, in `grub/05_hidecore` and in the commands in `README.md`.
+  The GRUB of the test machines has this module in it too: without it every test passed, and the real PC failed.
 - **While threads are hidden, the table does not show how many there are.** The driver counts them before it hides any and writes the
   number into its status, and the installer takes it from there. The driver also writes which ids it hides (`apic=`), so the
   installer can tell its own hidden threads from those the BIOS has switched off.
