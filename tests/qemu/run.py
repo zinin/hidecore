@@ -219,6 +219,11 @@ CASES = {
     "firmware brings the core back on every loaded file": case(
         boot("sim-always-first", cpus=ALL, order="0000,0001"),
         boot(cpus=HIDDEN, status=r"load=hidden ready=already image=hidden patched=4 .*", grub="hidden")),
+    "several tables of processors": case(
+        boot("sim-twin-first", cpus=ALL, order="0000,0001"),
+        boot("fails: install 2,3", cpus=ALL,
+             status=r"load=many-tables ready=many-tables image=many-tables patched=0 .*",
+             output=r"several ACPI tables of processors")),
 
     # The second line of defence, grub/05_hidecore.
     "GRUB: the firmware has started the driver": case(

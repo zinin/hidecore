@@ -33,16 +33,17 @@
 #define ACPI_HEADER 36
 
 enum phase { AT_LOAD, AT_READY, AT_IMAGE, PHASES };
-enum outcome { NO_ACPI = MADT_REFUSED + 1, NO_MADT, NOT_RUN };
+enum outcome { NO_ACPI = MADT_REFUSED + 1, NO_MADT, MANY_TABLES, NOT_RUN };
 
 static const char *phase_name[PHASES] = {" load=", " ready=", " image="};
 static const char *const outcome_name[] = {
 	[MADT_HIDDEN] = "hidden", [MADT_ALREADY] = "already", [MADT_NO_CPU] = "no-cpu", [MADT_OTHER] = "other-cores",
 	[MADT_BAD] = "bad-table", [MADT_REFUSED] = "refused", [NO_ACPI] = "no-acpi", [NO_MADT] = "no-madt",
+	[MANY_TABLES] = "many-tables",
 };
 
 #define TRACE_STEPS 12 /* later steps are not written down; that does not affect the table */
-#define STEP_LENGTH 18 /* the longest ones: " ready=other-cores" and " image=other-cores" */
+#define STEP_LENGTH 18 /* the longest ones: " ready=other-cores", " image=other-cores", " ready=many-tables", " image=many-tables" */
 
 static CHAR16 config_path[] = L"\\EFI\\hidecore\\hidecore.cfg";
 static CHAR16 trial_path[] = L"\\EFI\\hidecore\\trial.cfg";
@@ -161,7 +162,8 @@ static const char *read_config(EFI_HANDLE disk, CHAR16 *path)
 static unsigned int hide(void)
 {
 	const UINT8 *rsdp = NULL, *xsdt;
-	unsigned int out = NO_MADT;
+	UINT8 *madt = NULL;
+	unsigned int out;
 	UINT32 len, seen;
 
 	for (UINTN i = 0; i < st->NumberOfTableEntries; i++)
@@ -179,18 +181,24 @@ static unsigned int hide(void)
 	if (len < ACPI_HEADER || len > MAX_TABLE || sum(xsdt, len))
 		return NO_ACPI;
 
+	/* Which of several tables a system reads is not certain, and in doubt nothing is changed. */
 	for (UINT32 o = ACPI_HEADER; o + 8 <= len; o += 8) {
 		UINT8 *t = (UINT8 *)get64(xsdt + o);
 
 		if (!t || !same(t, "APIC", 4))
 			continue;
-		madt_address = (UINT64)t;
-		out = madt_hide(t, MAX_TABLE, config.ids, config.n_ids, config.threads, boot_id, &seen);
-		if (out == MADT_HIDDEN)
-			patched++;
-		if (seen)
-			threads = seen;
+		if (madt && madt != t)
+			return MANY_TABLES;
+		madt = t;
 	}
+	if (!madt)
+		return NO_MADT;
+	madt_address = (UINT64)madt;
+	out = madt_hide(madt, MAX_TABLE, config.ids, config.n_ids, config.threads, boot_id, &seen);
+	if (out == MADT_HIDDEN)
+		patched++;
+	if (seen)
+		threads = seen;
 	return out;
 }
 

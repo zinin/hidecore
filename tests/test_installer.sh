@@ -162,7 +162,7 @@ expect_refuse() {
 }
 
 run_checks() {
-	rm -rf "$esp" "$STATUS" "$TRIAL" "$MADT" "$CPUINFO" "$MOUNTS" "$SMT"
+	rm -rf "$esp" "$STATUS" "$TRIAL" "$MADT" "${MADT}1" "${MADT}2" "$CPUINFO" "$MOUNTS" "$SMT"
 	mkdir -p "$cfg_dir"
 	echo on >"$SMT"
 
@@ -376,6 +376,18 @@ run_checks() {
 	write_cpuinfo 0:0:0:0 1:0:1:2 2:0:2:4
 	rm -f "$STATUS" "$TRIAL" "$cfg_dir/hidecore.cfg" "$cfg_dir/trial.cfg"
 	expect_accept "smt off in bios: 2" "2"
+
+	# 11. Several ACPI tables of processors (APIC1 and APIC2, no APIC).
+	write_madt 0:1 1:1 2:1 3:1
+	cp "$MADT" "${MADT}1"
+	cp "$MADT" "${MADT}2"
+	rm -f "$MADT"
+	write_cpuinfo 0:0:0:0 1:0:0:1 2:0:1:2 3:0:1:3
+	printf 'cpu=Test CPU\nthreads=4\napic=2,3\n' >"$cfg_dir/hidecore.cfg"
+	expect_refuse "many tables: 2,3" "2,3" "several ACPI tables of processors"
+	out=$(show_status)
+	expect_has "many tables: status" "$out" "several ACPI tables of processors"
+	rm -f "${MADT}1" "${MADT}2"
 }
 
 orig_path=$PATH

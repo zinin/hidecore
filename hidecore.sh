@@ -162,6 +162,9 @@ check_ids() {
 	total=$(count "$ids" "$ids")
 	# CONFIG_MAX_IDS in src/config.h
 	[ "$total" -le 64 ] || die "too many APIC ids: at most 64 can be hidden"
+	if [ ! -f "$MADT" ] && [ -f "${MADT}1" ]; then
+		die "this PC has several ACPI tables of processors, hidecore cannot work with that"
+	fi
 	t=$(table)
 	all_ids=$(printf '%s\n' "$t" | cut -d ' ' -f 1 | tr '\n' ',')
 	[ "$(count "$ids" "$all_ids")" = "$total" ] ||
@@ -320,6 +323,10 @@ show_status() {
 	echo "Linux runs on $(grep -c '^processor' "$CPUINFO") threads."
 	ids=$(setting apic | sed 's/[[:blank:]]*,[[:blank:]]*/,/g')
 	[ -n "$ids" ] || return 0
+	if [ ! -f "$MADT" ] && [ -f "${MADT}1" ]; then
+		echo "This PC has several ACPI tables of processors, hidecore cannot work with that."
+		return 0
+	fi
 	t=$(table)
 	if [ -z "$t" ]; then
 		echo "The ACPI table of processors cannot be read."

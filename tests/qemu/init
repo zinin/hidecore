@@ -118,7 +118,7 @@ echo
 echo '@@BEGIN'
 echo "cpus=$(nproc --all)"
 echo "apic=$(sed -n 's/^apicid.*: //p' /proc/cpuinfo | tr '\n' ' ')"
-echo "madt=$(od -An -v -tx1 /sys/firmware/acpi/tables/APIC 2>/dev/null | tr -d ' \n')"
+echo "madt=$(od -An -v -tx1 /sys/firmware/acpi/tables/APIC* 2>/dev/null | tr -d ' \n')"
 for v in grub idle; do echo "$v=$(sed -n "s/.* hc\.$v=\([^ ]*\).*/\1/p" /proc/cmdline)"; done
 echo "acpi_warnings=$(dmesg | grep -iE 'checksum|ACPI.*(error|warning)' | grep -v 'verification enabled' | tr '\n' '|')"
 echo "status=$(tail -c +5 /sys/firmware/efi/efivars/HideCoreStatus-* 2>/dev/null)"

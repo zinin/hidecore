@@ -9,7 +9,8 @@
  *   nooptions   until ReadyToBoot StartImage clears LoadOptions and LoadOptionsSize of the image it starts;
  *   incomplete  at load processor 1 has no flags in the table, on ReadyToBoot its Enabled flag is set again;
  *   smt         at load processors 1 and 3 have no flags in the table and stay so, as if SMT were switched off in the BIOS;
- *   always      whenever a file is loaded, processors 2 and 3 are enabled again.
+ *   always      whenever a file is loaded, processors 2 and 3 are enabled again;
+ *   twin        at load puts a copy of the MADT into the XSDT alongside the real one, so there are two APIC tables.
  * With a capital letter (Late, Restore) the same happens after all ReadyToBoot handlers.
  */
 #include <efi.h>
@@ -177,6 +178,29 @@ EFI_STATUS _entry(EFI_HANDLE image, EFI_SYSTEM_TABLE *system_table)
 	} else if (mode == 'a') {
 		st->BootServices->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, act, NULL, &loaded);
 		return st->BootServices->RegisterProtocolNotify(&loaded_image_guid, loaded, &reg);
+	} else if (mode == 't') {
+		UINT8 *xsdt = find_xsdt();
+		UINT32 mlen = *(UINT32 *)(madt + 4), xlen = *(UINT32 *)(xsdt + 4);
+		VOID *copy;
+
+		if (EFI_ERROR(st->BootServices->AllocatePool(EfiACPIReclaimMemory, mlen, &copy)))
+			return EFI_OUT_OF_RESOURCES;
+		for (UINT32 i = 0; i < mlen; i++)
+			((UINT8 *)copy)[i] = madt[i];
+		/* Change OEM Table ID so Linux does not fold an identical copy into a single APIC file. */
+		((UINT8 *)copy)[16] ^= 1;
+		fix_sum(copy, mlen, 9);
+		for (UINT32 o = 36; o + 8 <= xlen; o += 8) {
+			UINT8 *p = (UINT8 *)*(UINT64 __attribute__((aligned(4))) *)(xsdt + o);
+			UINT32 sig = *(UINT32 *)p;
+
+			if (sig == 0x54454157 || sig == 0x54524742) { /* "WAET" or "BGRT" */
+				*(UINT64 __attribute__((aligned(4))) *)(xsdt + o) = (UINT64)copy;
+				fix_sum(xsdt, xlen, 9);
+				return EFI_SUCCESS;
+			}
+		}
+		return EFI_NOT_FOUND;
 	}
 	st->BootServices->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, wait, NULL, &after[0]);
 	st->BootServices->CreateEvent(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, act, NULL, &after[1]);
