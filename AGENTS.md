@@ -49,6 +49,8 @@ All four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecor
 - **APIC ids, CPU numbers in Linux and processor numbers in Windows are three different things.** The driver and its settings know only
   APIC ids. These may move to other cores when SMT or cores are switched in the BIOS, hence `threads=` in the settings.
 - **`/proc/cpuinfo` shows only the processors that Linux runs on.** Whether a thread is hidden can be read only from the table.
+- **`-march=x86-64` must stay:** the compiler of Ubuntu's `amd64v3` packages, which GitHub's runner uses, builds for newer processors
+  by default. With the flag its driver is the same, byte for byte, as the one from ordinary Ubuntu.
 - **`objcopy` needs `--output-target`:** with `--target`, recent binutils do not recognise the input file.
 - **QEMU in the tests is ended with SIGTERM.** After SIGKILL files may be missing from its disk, and the next start does not find the
   driver. It runs in one thread: with several, the Linux kernel crashes now and then.

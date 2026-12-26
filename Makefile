@@ -5,8 +5,9 @@ GNUEFI_LIB ?= /usr/lib
 
 CC := gcc
 WARN := -std=c11 -Wall -Wextra -Wconversion -Werror
-EFI_CFLAGS := $(WARN) -O2 -ffreestanding -fpic -fshort-wchar -fno-stack-protector -fcf-protection=none -mno-red-zone \
-	-mgeneral-regs-only -DGNU_EFI_USE_MS_ABI -isystem $(GNUEFI_INC) -isystem $(GNUEFI_INC)/x86_64
+# -march: some compilers build for newer processors by default, and on an older one such a driver would crash before the menu.
+EFI_CFLAGS := $(WARN) -O2 -march=x86-64 -ffreestanding -fpic -fshort-wchar -fno-stack-protector -fcf-protection=none \
+	-mno-red-zone -mgeneral-regs-only -DGNU_EFI_USE_MS_ABI -isystem $(GNUEFI_INC) -isystem $(GNUEFI_INC)/x86_64
 # The startup code of gnu-efi calls _entry, before version 3.0.16 it was efi_main.
 EFI_LDFLAGS := -nostdlib -znocombreloc -znoexecstack -shared -Bsymbolic --no-undefined --build-id=none \
 	-e efi_start --defsym=efi_main=_entry -T $(GNUEFI_LIB)/elf_x86_64_efi.lds $(GNUEFI_LIB)/crt0-efi-x86_64.o
