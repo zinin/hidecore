@@ -1,0 +1,49 @@
+# hidecore
+
+A UEFI driver that hides broken CPU cores from the operating system. `README.md` says what it does, how it is installed and what
+its status line means: read it before any change.
+
+## Rules
+
+- **When in doubt, the driver changes nothing.** A PC that starts with a broken core is better than one that does not start. Do not
+  relax a check to make something work: add the case to the tests and find out why the table or the file did not pass.
+- **Decisions live where they can be tested.** `src/madt.c` (the table) and `src/config.c` (the settings) contain nothing of UEFI and
+  have tests with sanitizers. The driver, the installer and the GRUB script are tested in virtual machines. A change starts
+  with a test that fails.
+- **Somebody's PC is not a test bench.** Installing the driver, restarting, any change on a real PC: only after its owner has
+  agreed to exactly that. A new build goes to a real PC with `--once` first.
+- **Say what has run on real hardware and what has not.** Passing `make vm-test` is not a hardware test. The state is in `README.md`.
+- **Both languages change together:** `README.md` with `README.ru.md`, `docs/story.md` with `docs/story.ru.md`. Everything else, code,
+  comments, messages and commits, is in English.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make` | builds `build/hidecore.efi` |
+| `make lint` | shellcheck and the syntax of the test script |
+| `make test` | the table, the settings file and the entry point, seconds |
+| `make vm-test` | everything in QEMU with OVMF, a few minutes; `JOBS=12` runs more machines at once |
+| `tests/qemu/run.py GRUB` | only the cases with this word in the name |
+
+All four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecore.sh`.
+
+## Easy to break
+
+- **The full path in `Driver####`.** AMI firmware does not complete the short form `HD(...)` for drivers. OVMF does, so in a virtual
+  machine a driver with a short path works, and only the check of the path itself fails.
+- **All three steps are needed** (`load`, `ready`, `image`). AMI Aptio V publishes the table on ReadyToBoot and loads the OS loader
+  sometimes after that event, sometimes before it. ReadyToBoot handlers run in no particular order, so ours sends a second event to
+  the end of the queue.
+- **Several copies of the driver in one start are normal:** a trial, the installed one, the one from GRUB. The first copy that can work
+  marks itself with a protocol and stays. Later ones leave the status alone and do not stay.
+- **A trial has files of its own,** `trial.efi` and `trial.cfg`, and never replaces the installed ones: GRUB may start those. It must
+  not go on if it could not switch its entry off.
+- **The entry point is `efi_start` in `src/start.S`:** the startup code of gnu-efi loses RSI and RDI, which firmware expects back.
+- **The driver must not touch its options after `_entry` returns:** GRUB frees them.
+- **APIC ids, CPU numbers in Linux and processor numbers in Windows are three different things.** The driver and its settings know only
+  APIC ids. These may move to other cores when SMT or cores are switched in the BIOS, hence `threads=` in the settings.
+- **`/proc/cpuinfo` shows only the processors that Linux runs on.** Whether a thread is hidden can be read only from the table.
+- **`objcopy` needs `--output-target`:** with `--target`, recent binutils do not recognise the input file.
+- **QEMU in the tests is ended with SIGTERM.** After SIGKILL files may be missing from its disk, and the next start does not find the
+  driver. It runs in one thread: with several, the Linux kernel crashes now and then.

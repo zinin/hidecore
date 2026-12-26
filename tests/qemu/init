@@ -1,0 +1,102 @@
+#!/bin/busybox sh
+# The first process of the test machine: do one step and print what Linux sees. The step comes in the SMBIOS serial number, it
+# is a command for hidecore.sh or one of the actions below.
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+for m in $(cat /modules/order); do insmod "/modules/$m"; done
+mount -t efivarfs efivarfs /sys/firmware/efi/efivars
+mkdir -p /boot/efi /mnt
+i=0
+while ! [ -b /dev/nvme0n1p1 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+mount -t vfat /dev/nvme0n1p1 /boot/efi
+dir=/boot/efi/EFI/hidecore
+
+# Two drivers: the one that plays inconvenient firmware (its mode is $1) and ours after it.
+sim() {
+	cp /fwsim.efi /boot/efi/fwsim.efi
+	printf '%s' "$1" | efibootmgr -q -r -c -d /dev/nvme0n1 -p 1 --full-dev-path -l '\fwsim.efi' -L fwsim -@ - &&
+		/hidecore.sh install ${2:+"$2"} 2,3
+}
+
+refuse() {
+	while read -r args; do
+		echo "hidecore.sh $args"
+		# shellcheck disable=SC2086 # several words on purpose
+		/hidecore.sh $args && return 1
+	done <<-END
+
+		nonsense
+		install
+		install 0,1
+		install 1
+		install 2
+		install 2,3,40
+		install 2,,3
+		install 2-3
+		install 2 3
+		install --twice 2,3
+		install --esp /mnt 2,3
+		list 2,3
+	END
+	return 0
+}
+
+elsewhere() {
+	umount /boot/efi
+	/hidecore.sh install 2,3 && return 1
+	mount -t vfat /dev/nvme0n1p1 /mnt && /hidecore.sh install --esp /mnt/ 2,3 && umount /mnt &&
+		mount -t vfat /dev/nvme0n1p1 /boot/efi
+}
+
+do_step() {
+	case $1 in
+	check) ;;
+	refuse | elsewhere) "$1" ;;
+	switched-off) echo 0 | tee /sys/devices/system/cpu/cpu[23]/online && /hidecore.sh list && /hidecore.sh install 2,3 ;;
+	delete-driver) rm $dir/hidecore.efi ;;
+	delete-settings) rm $dir/hidecore.cfg ;;
+	damage-settings) echo 'hide everything' >>$dir/hidecore.cfg ;;
+	hide-boot-core) sed -i 's/^apic=.*/apic=0,1/' $dir/hidecore.cfg ;;
+	forget) efibootmgr -q -r -b 0000 -B ;; # as a BIOS update does
+	sim-*-once) sim "$(echo "$1" | cut -d - -f 2)" --once && efibootmgr -q -r -o 0000,0001 ;;
+	sim-*-first) sim "$(echo "$1" | cut -d - -f 2)" && efibootmgr -q -r -o 0000,0001 ;;
+	sim-*-last) sim "$(echo "$1" | cut -d - -f 2)" && efibootmgr -q -r -o 0001,0000 ;;
+	'fails: '*)
+		# shellcheck disable=SC2086 # a command with its arguments
+		! /hidecore.sh ${1#fails: }
+		;;
+	*)
+		# shellcheck disable=SC2086 # a command with its arguments
+		/hidecore.sh $1
+		;;
+	esac
+}
+
+boot_order() {
+	efibootmgr | sed -n 's/^BootOrder: //p'
+}
+
+echo
+echo '@@BEGIN'
+echo "cpus=$(nproc --all)"
+echo "apic=$(sed -n 's/^apicid.*: //p' /proc/cpuinfo | tr '\n' ' ')"
+echo "madt=$(od -An -v -tx1 /sys/firmware/acpi/tables/APIC 2>/dev/null | tr -d ' \n')"
+for v in grub idle; do echo "$v=$(sed -n "s/.* hc\.$v=\([^ ]*\).*/\1/p" /proc/cmdline)"; done
+echo "acpi_warnings=$(dmesg | grep -iE 'checksum|ACPI.*(error|warning)' | grep -v 'verification enabled' | tr '\n' '|')"
+echo "status=$(tail -c +5 /sys/firmware/efi/efivars/HideCoreStatus-* 2>/dev/null)"
+echo "order_before=$(efibootmgr -r 2>/dev/null | sed -n 's/^DriverOrder: //p')"
+echo "active=$(efibootmgr -r 2>/dev/null | sed -n 's/^Driver\([0-9A-F]*\)\* .*/\1/p' | xargs)"
+boot=$(boot_order)
+do_step "$(cat /sys/class/dmi/id/product_serial)" >/step.log 2>&1
+echo "rc=$?"
+[ "$(boot_order)" = "$boot" ] && echo boot_order=same || echo "boot_order=was $boot, now $(boot_order)"
+sed 's/^/| /' /step.log
+echo "order_after=$(efibootmgr -r 2>/dev/null | sed -n 's/^DriverOrder: //p')"
+echo "files=$(cd $dir 2>/dev/null && echo *)"
+umount /boot/efi
+sync
+echo '@@END'
+poweroff -f
+sleep 60

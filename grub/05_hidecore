@@ -1,0 +1,60 @@
+#!/bin/sh
+# The second line of defence: GRUB starts the hidecore driver too. Put this file into /etc/grub.d and update the menu.
+#
+# Usually the firmware has already started the driver, and there is nothing left to do. This copy helps when the firmware has
+# forgotten the driver (a BIOS update or reset erases the entry) or does not start drivers from disks at all.
+#
+# It sets two variables for the rest of the menu:
+#   hidecore   hidden: the threads are hidden; visible: they are not; other: this is another computer, nothing was done
+#   safe_idle  "idle=poll" if the threads are visible, otherwise empty. With idle=poll the processor never goes idle, which
+#              keeps a core alive that fails on leaving idle. To pass it to Linux, write in /etc/default/grub:
+#              GRUB_CMDLINE_LINUX='${safe_idle}'
+set -e
+
+# shellcheck source=/dev/null
+. "${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
+
+product=${HIDECORE_PRODUCT:-$(cat /sys/class/dmi/id/product_name)}
+uuid=${HIDECORE_ESP_UUID:-}
+if [ -z "$uuid" ]; then
+	for esp in /boot/efi /efi /boot; do
+		if [ -f "$esp/EFI/hidecore/hidecore.efi" ]; then
+			# shellcheck disable=SC2154 # grub-mkconfig_lib sets grub_probe
+			uuid=$("$grub_probe" --target=fs_uuid "$esp")
+			break
+		fi
+	done
+fi
+if [ -z "$uuid" ]; then
+	echo "05_hidecore: the hidecore driver is not installed, skipping" >&2
+	exit 0
+fi
+
+cat <<END
+set hidecore=visible
+set safe_idle=
+insmod smbios
+if smbios --type 1 --get-string 5 --set hc_product; then
+	if [ "\$hc_product" != '$(echo "$product" | grub_quote)' ]; then
+		set hidecore=other
+	fi
+fi
+if [ "\$hidecore" = visible ]; then
+	set safe_idle="idle=poll"
+	insmod part_gpt
+	insmod fat
+	insmod chain
+	set hc_root="\$root"
+	if search --no-floppy --fs-uuid --set=root $uuid; then
+		# With "now" the driver succeeds only if the threads are hidden.
+		if chainloader /EFI/hidecore/hidecore.efi now; then
+			if boot; then
+				set hidecore=hidden
+				set safe_idle=
+			fi
+		fi
+	fi
+	set root="\$hc_root"
+fi
+export hidecore safe_idle
+END

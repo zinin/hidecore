@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential gnu-efi efibootmgr shellcheck \
+            ovmf qemu-system-x86 qemu-utils mtools gdisk dosfstools busybox-static grub-efi-amd64-bin grub-common cpio zstd
+
+      - name: Build
+        run: |
+          make
+          sha256sum build/hidecore.efi
+
+      - name: Lint
+        run: make lint
+
+      - name: Table and settings
+        run: make test
+
+      - name: Virtual machines
+        run: make vm-test
+        env:
+          BOOT_TIMEOUT: 240
