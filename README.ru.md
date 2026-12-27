@@ -74,7 +74,14 @@ hidecore не поможет, если компьютер падает ещё д
 Если диск Windows зашифрован BitLocker, приготовьте ключ восстановления: драйвер меняет то, что измеряет TPM. И выключите
 в Windows быстрый запуск: он восстанавливает сохранённый сеанс, а тот помнит все ядра.
 
-1. Соберите драйвер:
+1. Возьмите драйвер. В архиве [последнего выпуска](https://github.com/zinin/hidecore/releases/latest) он уже собран:
+   ```bash
+   sudo apt install efibootmgr wget
+   wget https://github.com/zinin/hidecore/releases/latest/download/hidecore.tar.gz
+   tar xf hidecore.tar.gz
+   cd hidecore
+   ```
+   Или соберите его сами:
    ```bash
    sudo apt install build-essential gnu-efi efibootmgr git
    git clone https://github.com/zinin/hidecore
@@ -252,4 +259,4 @@ make vm-test   # драйвер, установщик и GRUB в виртуал�
 
 ## Лицензия
 
-[MIT](LICENSE)
+[MIT](LICENSE). В драйвер входит и немного кода gnu-efi, см. [NOTICE](NOTICE).

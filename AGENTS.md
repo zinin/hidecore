@@ -25,8 +25,12 @@ its status line means: read it before any change.
 | `make test` | the table, the settings file, the entry point, the decisions of the installer and the GRUB script, seconds |
 | `make vm-test` | everything in QEMU with OVMF, a few minutes; `JOBS=12` runs more machines at once |
 | `tests/qemu/run.py GRUB` | only the cases with this word in the name |
+| `make dist` | packs `build/hidecore.tar.gz`, the archive for a release |
 
-All four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecore.sh`.
+The first four pass before a commit that touches `src/`, `tests/`, `grub/` or `hidecore.sh`.
+
+A release is the tag `v` + `VERSION` from the `Makefile` with this archive, always under this name, because `README.md` links to it.
+The notes of the release name the SHA-256 of its `hidecore.efi` and say what this very file has run on.
 
 ## Easy to break
 

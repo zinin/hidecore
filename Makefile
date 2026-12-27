@@ -13,7 +13,7 @@ EFI_LDFLAGS := -nostdlib -znocombreloc -znoexecstack -shared -Bsymbolic --no-und
 	-e efi_start --defsym=efi_main=_entry -T $(GNUEFI_LIB)/elf_x86_64_efi.lds $(GNUEFI_LIB)/crt0-efi-x86_64.o
 TEST_CFLAGS := $(filter-out -Wconversion,$(WARN)) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
 
-.PHONY: all test vm-test lint clean
+.PHONY: all dist test vm-test lint clean
 .SECONDARY:
 
 all: build/hidecore.efi
@@ -44,6 +44,12 @@ build/test_%: tests/test_%.c src/%.c src/%.h Makefile | build
 
 build/test_entry: tests/test_entry.c Makefile | build
 	$(CC) $(TEST_CFLAGS) -DGNU_EFI_USE_MS_ABI -isystem $(GNUEFI_INC) -isystem $(GNUEFI_INC)/x86_64 -o $@ $<
+
+# The archive for a release. All files in it get the time of the last commit, so anyone can build the same archive and compare.
+dist: build/hidecore.efi hidecore.sh grub/05_hidecore README.md README.ru.md docs/story.md docs/story.ru.md LICENSE NOTICE
+	tar -cf build/hidecore.tar --owner=0 --group=0 --numeric-owner --mode=a+rX,u+w,go-w --mtime=@$$(git log -1 --format=%ct) \
+		--transform='s,^build/,,;s,^,hidecore/,' $^
+	gzip -9nf build/hidecore.tar
 
 test: build/test_config build/test_madt build/test_entry build/hidecore.efi
 	build/test_config

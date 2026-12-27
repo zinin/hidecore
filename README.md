@@ -75,7 +75,14 @@ a USB stick. The commands are for Ubuntu and Debian. We have built the driver on
 If Windows on this PC uses BitLocker, have the recovery key ready: the driver changes what the TPM measures. Also switch off
 Fast Startup in Windows: it resumes a saved session, and that session remembers all the cores.
 
-1. Build the driver:
+1. Get the driver. In the archive of the [latest release](https://github.com/zinin/hidecore/releases/latest) it is ready for use:
+   ```bash
+   sudo apt install efibootmgr wget
+   wget https://github.com/zinin/hidecore/releases/latest/download/hidecore.tar.gz
+   tar xf hidecore.tar.gz
+   cd hidecore
+   ```
+   Or build it yourself:
    ```bash
    sudo apt install build-essential gnu-efi efibootmgr git
    git clone https://github.com/zinin/hidecore
@@ -251,4 +258,4 @@ everything that takes a pair of hands.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The driver also contains a little code of gnu-efi, see [NOTICE](NOTICE).
