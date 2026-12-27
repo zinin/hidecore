@@ -14,10 +14,10 @@ It was made for a GMKtec NucBox M7 Ultra mini PC (Ryzen 7 PRO 6850U) that crashe
 | Core 1 | Windows 11 | Linux |
 |---|---|---|
 | visible | 0 of 3 starts | 0 of 2 starts |
-| hidden | 10 of 10 | 11 of 11 |
+| hidden | 12 of 12 | 11 of 11 |
 
-In seven of the twenty-one starts with the core hidden, GRUB had hidden it with a few commands; in the other fourteen the driver
-did.
+In seven of the twenty-three starts with the core hidden, GRUB had hidden it with a few commands; in the other sixteen the driver
+did. One of these came after a night switched off.
 
 How we found the broken core, and the surprises the BIOS had for the driver: **[the whole story](docs/story.md)**.
 

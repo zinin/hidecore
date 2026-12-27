@@ -111,7 +111,7 @@ The firmware (AMI Aptio V) had three surprises in store:
 
 ## The result
 
-Starts on the real PC on 25 and 26 December 2026, without `idle=poll`:
+Starts on the real PC from 25 to 27 December 2026, without `idle=poll`:
 
 | Core 1 | System | Conditions | Successful starts |
 |---|---|---|---|
@@ -120,7 +120,8 @@ Starts on the real PC on 25 and 26 December 2026, without `idle=poll`:
 | hidden by GRUB | Linux | no warming up | 6 of 6 |
 | hidden by the driver | Linux | no warming up | 5 of 5 |
 | hidden by GRUB | Windows | no warming up | 1 of 1 |
-| hidden by the driver | Windows | no warming up | 9 of 9 |
+| hidden by the driver | Windows | no warming up | 10 of 10 |
+| hidden by the driver | Windows | after nine hours switched off | 1 of 1 |
 
 A core that corrupts data may have damaged files, so we checked the disks: 374 GB on btrfs, two NTFS volumes, and the system
 files of Windows. No damage was found.
